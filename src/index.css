@@ -1,0 +1,236 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+@import "highlight.js/styles/github-dark.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Theme tokens. Components only use these semantic colors. */
+:root,
+[data-theme="light"] {
+  --bg: #f7f6f3;
+  --sidebar: #efede8;
+  --surface: #ffffff;
+  --surface-2: #f3f1ec;
+  --border: #e2dfd8;
+  --border-strong: #cfcac0;
+  --fg: #1d1b18;
+  --muted: #6b6760;
+  --faint: #9a958c;
+  --accent: #f0b13c;
+  --accent-hover: #f5bf58;
+  --accent-fg: #1d1606;
+  --accent-text: #b27609;
+  --accent-soft: #fbefd6;
+  --user-bubble: #e9e7f3;
+  --success: #1f9d55;
+  --success-soft: #dcf3e5;
+  --danger: #d0453a;
+  --danger-soft: #fbe3e1;
+  --code-bg: #f3f1ec;
+  --thinking-bg: #fbf4e4;
+  --thinking-border: #ecd6a6;
+  --shadow: 0 10px 30px -12px rgb(0 0 0 / 0.18);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #0e1016;
+  --sidebar: #0b0d12;
+  --surface: #151821;
+  --surface-2: #1b1f2a;
+  --border: #252a36;
+  --border-strong: #353b4a;
+  --fg: #e8e8ec;
+  --muted: #a1a6b3;
+  --faint: #6d7382;
+  --accent: #f0b13c;
+  --accent-hover: #f6c25e;
+  --accent-fg: #1d1606;
+  --accent-text: #f0b13c;
+  --accent-soft: #2a2213;
+  --user-bubble: #262b45;
+  --success: #3ecf6a;
+  --success-soft: #133222;
+  --danger: #f16a5f;
+  --danger-soft: #3a1a18;
+  --code-bg: #0b0d12;
+  --thinking-bg: #1a1710;
+  --thinking-border: #4a3a17;
+  --shadow: 0 16px 40px -12px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-user-bubble: var(--user-bubble);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-code-bg: var(--code-bg);
+  --color-thinking-bg: var(--thinking-bg);
+  --color-thinking-border: var(--thinking-border);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --shadow-pop: var(--shadow);
+}
+
+@layer base {
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Conversation text, inputs and code stay selectable for easy copy. */
+.selectable,
+input,
+textarea,
+pre,
+code {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+button {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 1px;
+}
+}
+
+/* Markdown rendering tuned to the theme tokens. */
+.prose-hearth {
+  --tw-prose-body: var(--fg);
+  --tw-prose-headings: var(--fg);
+  --tw-prose-bold: var(--fg);
+  --tw-prose-links: var(--accent-text);
+  --tw-prose-bullets: var(--faint);
+  --tw-prose-counters: var(--muted);
+  --tw-prose-code: var(--fg);
+  --tw-prose-quotes: var(--muted);
+  --tw-prose-quote-borders: var(--border-strong);
+  --tw-prose-hr: var(--border);
+  --tw-prose-th-borders: var(--border-strong);
+  --tw-prose-td-borders: var(--border);
+  --tw-prose-pre-bg: var(--code-bg);
+  --tw-prose-pre-code: var(--fg);
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+.prose-hearth :where(code):not(:where(pre *)) {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.1em 0.35em;
+  font-size: 0.86em;
+  font-weight: 500;
+}
+.prose-hearth :where(code):not(:where(pre *))::before,
+.prose-hearth :where(code):not(:where(pre *))::after {
+  content: none;
+}
+.prose-hearth pre {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin: 0;
+  padding: 0.9em 1em;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.prose-hearth pre code.hljs {
+  background: transparent;
+  padding: 0;
+}
+
+/* highlight.js light palette (the imported stylesheet is the dark one). */
+[data-theme="light"] .hljs {
+  color: #24292e;
+}
+[data-theme="light"] .hljs-keyword,
+[data-theme="light"] .hljs-selector-tag,
+[data-theme="light"] .hljs-type {
+  color: #cf222e;
+}
+[data-theme="light"] .hljs-string,
+[data-theme="light"] .hljs-attr {
+  color: #0a3069;
+}
+[data-theme="light"] .hljs-title,
+[data-theme="light"] .hljs-title.function_ {
+  color: #8250df;
+}
+[data-theme="light"] .hljs-comment {
+  color: #6e7781;
+}
+[data-theme="light"] .hljs-number,
+[data-theme="light"] .hljs-literal,
+[data-theme="light"] .hljs-built_in,
+[data-theme="light"] .hljs-variable {
+  color: #0550ae;
+}
+
+@keyframes pulse-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+.typing-dot {
+  animation: pulse-dot 1.2s infinite ease-in-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-fade-in {
+  animation: fade-in 160ms ease-out;
+}
+
+.glow {
+  filter: drop-shadow(0 0 18px color-mix(in srgb, var(--accent) 45%, transparent));
+}

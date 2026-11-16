@@ -10,6 +10,8 @@ pub struct Project {
     pub name: String,
     pub root_path: String,
     pub instructions: String,
+    /// Hidden projects are kept (with their chats) but tucked away in the sidebar.
+    pub hidden: bool,
     pub created_at: i64,
 }
 
@@ -27,6 +29,7 @@ fn from_row(row: &Row) -> rusqlite::Result<Project> {
         name: row.get("name")?,
         root_path: row.get("root_path")?,
         instructions: row.get("instructions")?,
+        hidden: row.get::<_, i64>("hidden")? != 0,
         created_at: row.get("created_at")?,
     })
 }
@@ -51,6 +54,7 @@ impl Db {
             name: input.name.trim().to_string(),
             root_path: input.root_path.trim().to_string(),
             instructions: input.instructions,
+            hidden: false,
             created_at: now_ms(),
         };
         self.conn().execute(
@@ -65,6 +69,12 @@ impl Db {
             "UPDATE projects SET name = ?2, root_path = ?3, instructions = ?4 WHERE id = ?1",
             params![id, input.name.trim(), input.root_path.trim(), input.instructions],
         )?;
+        self.get_project(id)
+    }
+
+    pub fn set_project_hidden(&self, id: &str, hidden: bool) -> Result<Project> {
+        self.conn()
+            .execute("UPDATE projects SET hidden = ?2 WHERE id = ?1", params![id, hidden as i64])?;
         self.get_project(id)
     }
 

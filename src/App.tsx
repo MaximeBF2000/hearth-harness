@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { ChatView } from "./components/chat/ChatView";
 import { ProjectModal } from "./components/modals/ProjectModal";
+import { SearchModal } from "./components/search/SearchModal";
 import { Welcome } from "./components/onboarding/Welcome";
 import { SettingsView } from "./components/settings/SettingsView";
 import { Sidebar } from "./components/sidebar/Sidebar";
@@ -17,6 +18,9 @@ function useShortcuts() {
       if (e.key === "n") {
         e.preventDefault();
         app.newChat();
+      } else if (e.key === "k") {
+        e.preventDefault();
+        app.setSearchOpen(!app.searchOpen);
       } else if (e.key === ",") {
         e.preventDefault();
         app.setView({ kind: "settings" });
@@ -60,6 +64,7 @@ export default function App() {
         <MainView />
       </main>
       <ProjectModal />
+      <SearchModal />
     </div>
   );
 }

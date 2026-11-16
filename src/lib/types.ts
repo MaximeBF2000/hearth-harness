@@ -6,6 +6,8 @@ export interface Project {
   name: string;
   rootPath: string;
   instructions: string;
+  /** Hidden projects keep their chats but are tucked away in the sidebar. */
+  hidden: boolean;
   createdAt: number;
 }
 
@@ -27,6 +29,17 @@ export interface Chat {
   createdAt: number;
   updatedAt: number;
 }
+
+export interface SearchHit {
+  chatId: string;
+  /** Code point ranges [start, end) of the title to highlight. */
+  titleRanges: [number, number][];
+  /** Matching excerpt; highlights are wrapped in SEARCH_MARK_START / SEARCH_MARK_END. */
+  snippet: string | null;
+}
+
+export const SEARCH_MARK_START = "\uE000";
+export const SEARCH_MARK_END = "\uE001";
 
 export interface ChatPatch {
   title?: string;

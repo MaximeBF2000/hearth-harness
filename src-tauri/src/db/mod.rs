@@ -4,6 +4,7 @@
 pub mod chats;
 pub mod messages;
 pub mod projects;
+pub mod search_index;
 pub mod settings;
 
 use anyhow::Result;
@@ -17,6 +18,7 @@ CREATE TABLE IF NOT EXISTS projects (
     name TEXT NOT NULL,
     root_path TEXT NOT NULL,
     instructions TEXT NOT NULL DEFAULT '',
+    hidden INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chats (
@@ -70,6 +72,8 @@ impl Db {
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
+        search_index::ensure(&conn)?;
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 
@@ -78,6 +82,25 @@ impl Db {
         // the connection itself is still usable.
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// Brings databases created by older versions up to the current schema.
+fn migrate(conn: &Connection) -> Result<()> {
+    if !has_column(conn, "projects", "hidden")? {
+        conn.execute_batch("ALTER TABLE projects ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    Ok(())
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt.query_map([], |row| row.get::<_, String>("name"))?;
+    for name in names {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn now_ms() -> i64 {

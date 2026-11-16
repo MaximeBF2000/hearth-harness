@@ -2,6 +2,7 @@ mod agent;
 mod commands;
 mod db;
 mod ollama;
+mod search;
 mod tools;
 
 use std::sync::Arc;
@@ -35,6 +36,8 @@ pub fn run() {
             commands::create_project,
             commands::update_project,
             commands::delete_project,
+            commands::set_project_hidden,
+            commands::search_chats,
             commands::list_chats,
             commands::create_chat,
             commands::update_chat,

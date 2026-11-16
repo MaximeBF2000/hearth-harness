@@ -9,6 +9,7 @@ import type {
   PermissionMode,
   Project,
   ProjectInput,
+  SearchHit,
   Settings,
 } from "./types";
 
@@ -34,11 +35,13 @@ export const api = {
   createProject: (input: ProjectInput) => invoke<Project>("create_project", { input }),
   updateProject: (id: string, input: ProjectInput) => invoke<Project>("update_project", { id, input }),
   deleteProject: (id: string) => invoke<void>("delete_project", { id }),
+  setProjectHidden: (id: string, hidden: boolean) => invoke<Project>("set_project_hidden", { id, hidden }),
 
   listChats: () => invoke<Chat[]>("list_chats"),
   createChat: (input: NewChatInput) => invoke<Chat>("create_chat", { input }),
   updateChat: (id: string, patch: ChatPatch) => invoke<Chat>("update_chat", { id, patch }),
   deleteChat: (id: string) => invoke<void>("delete_chat", { id }),
+  searchChats: (query: string) => invoke<SearchHit[]>("search_chats", { query }),
   listMessages: (chatId: string) => invoke<Message[]>("list_messages", { chatId }),
 
   sendMessage: (input: { chatId: string; content: string; images?: string[]; replaceFrom?: string }) =>

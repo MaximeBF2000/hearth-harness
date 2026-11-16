@@ -1,10 +1,11 @@
 import { cn } from "../../lib/cn";
-import { Moon, Plus, Settings, Sun } from "lucide-react";
+import { Moon, Plus, Search, Settings, Sun } from "lucide-react";
 import { useMemo } from "react";
 import type { Chat } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { EmptyBox } from "../onboarding/Illustrations";
 import { Flame } from "../ui/Flame";
+import { HiddenProjects } from "./HiddenProjects";
 import { ChatList, ProjectItem } from "./ProjectTree";
 
 function OllamaIndicator() {
@@ -47,7 +48,9 @@ export function Sidebar() {
   const projects = useApp((s) => s.projects);
   const chats = useApp((s) => s.chats);
   const view = useApp((s) => s.view);
-  const { newChat, openProjectModal, setView } = useApp.getState();
+  const { newChat, openProjectModal, setView, setSearchOpen } = useApp.getState();
+  const visibleProjects = useMemo(() => projects.filter((p) => !p.hidden), [projects]);
+  const hiddenProjects = useMemo(() => projects.filter((p) => p.hidden), [projects]);
 
   const activeChatId = view.kind === "chat" ? view.chatId : null;
   const currentProjectId =
@@ -82,6 +85,15 @@ export function Sidebar() {
           New chat
           <span className="ml-auto text-[11px] font-medium opacity-60">⌘N</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setSearchOpen(true)}
+          className="mt-2 flex h-9 w-full items-center gap-2.5 rounded-xl border border-border bg-surface/60 px-3.5 text-[13.5px] text-muted transition-colors hover:border-border-strong hover:bg-surface hover:text-fg"
+        >
+          <Search size={15} />
+          Search chats
+          <span className="ml-auto text-[11px] font-medium text-faint">⌘K</span>
+        </button>
       </div>
 
       <div className="mt-5 flex items-center justify-between px-4">
@@ -106,9 +118,11 @@ export function Sidebar() {
               Create a project to organize your work, files, and chats in one place.
             </p>
           </div>
+        ) : visibleProjects.length === 0 ? (
+          <p className="px-3 pt-2 text-[12.5px] leading-relaxed text-faint">All projects are hidden.</p>
         ) : (
           <div className="space-y-0.5">
-            {projects.map((project) => (
+            {visibleProjects.map((project) => (
               <ProjectItem
                 key={project.id}
                 project={project}
@@ -127,6 +141,8 @@ export function Sidebar() {
           </>
         )}
       </nav>
+
+      <HiddenProjects projects={hiddenProjects} />
 
       <div className="flex items-center justify-between border-t border-border px-3 py-3">
         <button

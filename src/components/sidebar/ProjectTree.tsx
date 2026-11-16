@@ -1,5 +1,5 @@
 import { cn } from "../../lib/cn";
-import { ChevronRight, Folder, FolderOpen, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, EyeOff, Folder, FolderOpen, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo } from "react";
 import { confirmDanger } from "../../lib/chatActions";
 import type { Chat, Project } from "../../lib/types";
@@ -41,7 +41,7 @@ interface ProjectItemProps {
 
 export function ProjectItem({ project, chats, activeChatId, isCurrent }: ProjectItemProps) {
   const expanded = useApp((s) => !!s.expanded[project.id]);
-  const { toggleProject, newChat, openProjectModal, deleteProject } = useApp.getState();
+  const { toggleProject, newChat, openProjectModal, deleteProject, setProjectHidden } = useApp.getState();
 
   const onDelete = async () => {
     const ok = await confirmDanger(
@@ -91,6 +91,9 @@ export function ProjectItem({ project, chats, activeChatId, isCurrent }: Project
               <>
                 <MenuItem icon={<Pencil size={14} />} onSelect={() => { close(); openProjectModal(project); }}>
                   Edit project
+                </MenuItem>
+                <MenuItem icon={<EyeOff size={14} />} onSelect={() => { close(); void setProjectHidden(project.id, true); }}>
+                  Hide project
                 </MenuItem>
                 <MenuDivider />
                 <MenuItem icon={<Trash2 size={14} />} danger onSelect={() => { close(); void onDelete(); }}>

@@ -130,6 +130,20 @@ async function agentRun(chat: Chat, prompt: string) {
   await send({ type: "run_finished", chatId: chat.id, error: null });
 }
 
+/** Naive stand-in for the Rust search: case-insensitive substring on titles, then messages. */
+function searchChats(query: string) {
+  const needle = query.toLowerCase();
+  return chats.flatMap((chat) => {
+    const at = chat.title.toLowerCase().indexOf(needle);
+    const hit = messages.find((m) => m.chatId === chat.id && m.content.toLowerCase().includes(needle));
+    if (at < 0 && !hit) return [];
+    const snippet = hit
+      ? hit.content.replace(new RegExp(`(${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "ig"), "\uE000$1\uE001").slice(0, 160)
+      : null;
+    return [{ chatId: chat.id, titleRanges: at >= 0 ? [[at, at + needle.length]] : [], snippet, score: at >= 0 ? 2 : 1 }];
+  }).sort((a, b) => b.score - a.score);
+}
+
 function handle(cmd: string, args: Record<string, any> = {}): unknown {
   switch (cmd) {
     case "get_settings": return settings;
@@ -138,12 +152,15 @@ function handle(cmd: string, args: Record<string, any> = {}): unknown {
     case "list_models": return models;
     case "list_projects": return projects;
     case "create_project": case "update_project": {
-      const project = { id: args.id ?? id(), createdAt: now(), ...args.input };
+      const existing = projects.find((p) => p.id === args.id);
+      const project = { id: args.id ?? id(), createdAt: now(), hidden: existing?.hidden ?? false, ...args.input };
       const index = projects.findIndex((p) => p.id === project.id);
       if (index >= 0) projects[index] = project; else projects.push(project);
       return project;
     }
     case "delete_project": projects.splice(projects.findIndex((p) => p.id === args.id), 1); return null;
+    case "set_project_hidden": { const project = projects.find((p) => p.id === args.id)!; project.hidden = args.hidden; return project; }
+    case "search_chats": return searchChats(args.query);
     case "list_chats": return chats;
     case "create_chat": {
       const chat: Chat = { id: id(), parentChatId: null, title: "New chat", systemPrompt: "", createdAt: now(), updatedAt: now(), ...args.input };

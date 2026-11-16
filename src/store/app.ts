@@ -31,6 +31,7 @@ interface AppState {
   expanded: Record<string, boolean>;
   draft: ChatDraft;
   projectModal: { open: boolean; project: Project | null };
+  searchOpen: boolean;
 
   init: () => Promise<void>;
   refreshStatus: () => Promise<void>;
@@ -49,6 +50,8 @@ interface AppState {
   closeProjectModal: () => void;
   saveProject: (input: ProjectInput, id?: string) => Promise<Project>;
   deleteProject: (id: string) => Promise<void>;
+  setProjectHidden: (id: string, hidden: boolean) => Promise<void>;
+  setSearchOpen: (open: boolean) => void;
 }
 
 function applyTheme(theme: Theme) {
@@ -58,6 +61,15 @@ function applyTheme(theme: Theme) {
   } catch {
     // Storage can be unavailable; the theme still applies for this session.
   }
+}
+
+const firstVisibleProject = (projects: Project[]) => projects.find((p) => !p.hidden) ?? null;
+
+/** The project a view belongs to, if any. */
+function viewProjectId(view: View, chats: Chat[]): string | null {
+  if (view.kind === "new") return view.projectId;
+  if (view.kind === "chat") return chats.find((c) => c.id === view.chatId)?.projectId ?? null;
+  return null;
 }
 
 /** Picks a sensible model when none is configured: the default, else the first tool-capable one. */
@@ -78,11 +90,13 @@ export const useApp = create<AppState>((set, get) => ({
   expanded: {},
   draft: { model: "", permissionMode: "ask_for_write", webSearch: false, systemPrompt: "" },
   projectModal: { open: false, project: null },
+  searchOpen: false,
 
   init: async () => {
     const [settings, projects, chats] = await Promise.all([api.getSettings(), api.listProjects(), api.listChats()]);
     applyTheme(settings.theme);
-    const expanded = Object.fromEntries(projects.slice(0, 1).map((p) => [p.id, true]));
+    const firstProject = firstVisibleProject(projects);
+    const expanded = firstProject ? { [firstProject.id]: true } : {};
     set({
       settings,
       projects,
@@ -90,7 +104,7 @@ export const useApp = create<AppState>((set, get) => ({
       expanded,
       ready: true,
       draft: { ...get().draft, permissionMode: settings.defaultPermissionMode },
-      view: projects.length ? { kind: "new", projectId: projects[0].id } : { kind: "home" },
+      view: projects.length ? { kind: "new", projectId: firstProject?.id ?? null } : { kind: "home" },
     });
     await Promise.all([get().refreshStatus(), get().refreshModels()]);
   },
@@ -135,8 +149,10 @@ export const useApp = create<AppState>((set, get) => ({
       view.kind === "chat" ? get().chats.find((c) => c.id === view.chatId)?.projectId ?? null
       : view.kind === "new" ? view.projectId
       : get().lastProjectId;
+    // An explicit project is honored even when hidden; an implicit one must be visible.
     const requested = projectId === undefined ? currentProject : projectId;
-    const target = get().projects.some((p) => p.id === requested) ? requested : null;
+    const project = get().projects.find((p) => p.id === requested);
+    const target = project && (projectId !== undefined || !project.hidden) ? project.id : null;
     const settings = get().settings;
     set({
       view: { kind: "new", projectId: target },
@@ -219,8 +235,19 @@ export const useApp = create<AppState>((set, get) => ({
     const viewingDeleted =
       (view.kind === "new" && view.projectId === id) ||
       (view.kind === "chat" && !get().chats.some((c) => c.id === view.chatId));
-    if (viewingDeleted) set({ view: projects.length ? { kind: "new", projectId: projects[0].id } : { kind: "home" } });
+    if (viewingDeleted) {
+      set({ view: projects.length ? { kind: "new", projectId: firstVisibleProject(projects)?.id ?? null } : { kind: "home" } });
+    }
   },
+
+  setProjectHidden: async (id, hidden) => {
+    const project = await api.setProjectHidden(id, hidden);
+    set({ projects: get().projects.map((p) => (p.id === id ? project : p)) });
+    // Hiding the project in view moves on to the next visible one.
+    if (hidden && viewProjectId(get().view, get().chats) === id) get().newChat(firstVisibleProject(get().projects)?.id ?? null);
+  },
+
+  setSearchOpen: (open) => set({ searchOpen: open }),
 }));
 
 export const selectChat = (id: string | null) => (s: AppState) => (id ? s.chats.find((c) => c.id === id) : undefined);

@@ -9,6 +9,7 @@ use crate::db::messages::Message;
 use crate::db::projects::{Project, ProjectInput};
 use crate::db::settings::Settings;
 use crate::ollama::{ModelInfo, Ollama};
+use crate::search::{self, SearchHit};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -23,6 +24,7 @@ fn err(e: impl std::fmt::Display) -> String {
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT_BYTES: u64 = 512 * 1024;
 const PROVISIONAL_TITLE_CHARS: usize = 48;
+const SEARCH_RESULT_LIMIT: usize = 30;
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
 // ---------- Settings & Ollama ----------
@@ -94,7 +96,17 @@ pub fn delete_project(rt: State<Runtime>, id: String) -> CmdResult<()> {
     rt.db.delete_project(&id).map_err(err)
 }
 
+#[tauri::command]
+pub fn set_project_hidden(rt: State<Runtime>, id: String, hidden: bool) -> CmdResult<Project> {
+    rt.db.set_project_hidden(&id, hidden).map_err(err)
+}
+
 // ---------- Chats ----------
+
+#[tauri::command]
+pub fn search_chats(rt: State<Runtime>, query: String) -> CmdResult<Vec<SearchHit>> {
+    search::search_chats(&rt.db, &query, SEARCH_RESULT_LIMIT).map_err(err)
+}
 
 #[tauri::command]
 pub fn list_chats(rt: State<Runtime>) -> CmdResult<Vec<Chat>> {

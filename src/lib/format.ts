@@ -29,3 +29,21 @@ export function pluralize(count: number, word: string): string {
 export function basename(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
+
+const MS_PER_MINUTE = MS_PER_SECOND * SECONDS_PER_MINUTE;
+const MS_PER_HOUR = MS_PER_MINUTE * 60;
+const MS_PER_DAY = MS_PER_HOUR * 24;
+const DAYS_PER_WEEK = 7;
+
+/** Compact "how long ago": "Just now", "5m ago", "3h ago", "Yesterday", "Tue", "Nov 3". */
+export function formatRelative(ms: number, now = Date.now()): string {
+  const elapsed = now - ms;
+  if (elapsed < MS_PER_MINUTE) return "Just now";
+  if (elapsed < MS_PER_HOUR) return `${Math.floor(elapsed / MS_PER_MINUTE)}m ago`;
+  const startOfToday = new Date(now).setHours(0, 0, 0, 0);
+  if (ms >= startOfToday) return `${Math.floor(elapsed / MS_PER_HOUR)}h ago`;
+  if (ms >= startOfToday - MS_PER_DAY) return "Yesterday";
+  if (ms >= startOfToday - (DAYS_PER_WEEK - 1) * MS_PER_DAY) return new Date(ms).toLocaleDateString([], { weekday: "short" });
+  const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
+  return new Date(ms).toLocaleDateString([], { month: "short", day: "numeric", year: sameYear ? undefined : "numeric" });
+}

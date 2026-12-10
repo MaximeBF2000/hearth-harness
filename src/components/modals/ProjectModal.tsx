@@ -88,7 +88,7 @@ export function ProjectModal() {
           />
         </Field>
         <p className="flex items-center gap-2 text-[12.5px] text-faint">
-          <Info size={14} /> An AGENTS.md file in the folder is also picked up automatically. You can change this later.
+          <Info size={14} /> AGENTS.md files (and AGENTS.override.md) in the folder are also picked up automatically. You can change this later.
         </p>
         {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-[13px] text-danger">{error}</p>}
         <button type="submit" hidden />

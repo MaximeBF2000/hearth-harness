@@ -12,7 +12,7 @@ export type View =
 export interface ChatDraft {
   model: string;
   permissionMode: PermissionMode;
-  webSearch: boolean;
+  disabledTools: string[];
   systemPrompt: string;
 }
 
@@ -32,12 +32,18 @@ interface AppState {
   draft: ChatDraft;
   projectModal: { open: boolean; project: Project | null };
   searchOpen: boolean;
+  terminalOpen: boolean;
+  /** The browser panel: live view of the tabs the current chat controls. */
+  browserOpen: boolean;
 
   init: () => Promise<void>;
   refreshStatus: () => Promise<void>;
   refreshModels: () => Promise<void>;
   saveSettings: (patch: Partial<Settings>) => Promise<void>;
   setTheme: (theme: Theme) => void;
+  toggleTheme: () => void;
+  setTerminalOpen: (open: boolean) => void;
+  setBrowserOpen: (open: boolean) => void;
   setView: (view: View) => void;
   newChat: (projectId?: string | null) => void;
   setDraft: (patch: Partial<ChatDraft>) => void;
@@ -88,9 +94,11 @@ export const useApp = create<AppState>((set, get) => ({
   view: { kind: "home" },
   lastProjectId: null,
   expanded: {},
-  draft: { model: "", permissionMode: "ask_for_write", webSearch: false, systemPrompt: "" },
+  draft: { model: "", permissionMode: "ask_for_write", disabledTools: [], systemPrompt: "" },
   projectModal: { open: false, project: null },
   searchOpen: false,
+  terminalOpen: false,
+  browserOpen: false,
 
   init: async () => {
     const [settings, projects, chats] = await Promise.all([api.getSettings(), api.listProjects(), api.listChats()]);
@@ -135,6 +143,12 @@ export const useApp = create<AppState>((set, get) => ({
     void get().saveSettings({ theme });
   },
 
+  toggleTheme: () => get().setTheme(get().settings?.theme === "light" ? "dark" : "light"),
+
+  // The terminal and the browser share the right side of the window.
+  setTerminalOpen: (open) => set(open ? { terminalOpen: true, browserOpen: false } : { terminalOpen: false }),
+  setBrowserOpen: (open) => set(open ? { browserOpen: true, terminalOpen: false } : { browserOpen: false }),
+
   setView: (view) => {
     const projectId =
       view.kind === "new" ? view.projectId
@@ -160,7 +174,7 @@ export const useApp = create<AppState>((set, get) => ({
       draft: {
         ...get().draft,
         systemPrompt: "",
-        webSearch: false,
+        disabledTools: [],
         permissionMode: settings?.defaultPermissionMode ?? "ask_for_write",
       },
     });
@@ -250,4 +264,11 @@ export const useApp = create<AppState>((set, get) => ({
   setSearchOpen: (open) => set({ searchOpen: open }),
 }));
 
+/** The chat on screen, if any. */
+export const selectCurrentChatId = (s: AppState): string | null => (s.view.kind === "chat" ? s.view.chatId : null);
+
 export const selectChat = (id: string | null) => (s: AppState) => (id ? s.chats.find((c) => c.id === id) : undefined);
+
+/** The project of the current view (for the terminal, skills and file mentions). */
+export const selectCurrentProjectId = (s: AppState): string | null =>
+  s.view.kind === "settings" || s.view.kind === "home" ? s.lastProjectId : viewProjectId(s.view, s.chats);

@@ -122,6 +122,23 @@ function ImageBody({ call, meta }: { call: ToolCall; meta: ToolMeta }) {
   );
 }
 
+/** A browser screenshot, as the model saw it. */
+function ScreenshotBody({ result, meta }: { result: Message; meta: ToolMeta | null }) {
+  const image = result.images[0];
+  return (
+    <div className="space-y-2 p-3">
+      {image && (
+        <img
+          src={`data:image/jpeg;base64,${image}`}
+          alt={`Screenshot of ${str(meta?.title) || "the page"}`}
+          className="max-h-80 w-auto rounded-lg border border-border"
+        />
+      )}
+      {meta?.url != null && <div className="truncate text-[11.5px] text-faint">{str(meta.title)} · {str(meta.url)}</div>}
+    </div>
+  );
+}
+
 /** Tool-specific rendering of a finished tool call. */
 export function ToolResultBody({ call, result }: { call: ToolCall; result: Message }) {
   const meta = result.toolMeta;
@@ -141,6 +158,8 @@ export function ToolResultBody({ call, result }: { call: ToolCall; result: Messa
       return meta ? <SubagentBody meta={meta} result={result} /> : null;
     case "generate_image":
       return meta ? <ImageBody call={call} meta={meta} /> : null;
+    case "browser_screenshot":
+      return <ScreenshotBody result={result} meta={meta} />;
     default:
       return <pre className={`${PRE_CLASS} p-3`}>{result.content}</pre>;
   }

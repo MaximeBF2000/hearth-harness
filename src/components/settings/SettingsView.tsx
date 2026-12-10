@@ -1,11 +1,14 @@
+import { formatBinding } from "../../lib/shortcuts";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Settings } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { PERMISSION_MODES } from "../chat/ComposerControls";
-import { IMAGE_MODELS, TOOL_DESCRIPTIONS, WRITE_TOOLS } from "../chat/toolInfo";
+import { GENERATE_IMAGE, IMAGE_MODELS, TOOL_NAMES, toolInfoByName, WRITE_TOOLS } from "../chat/toolInfo";
 import { Field, Select, Switch, TextArea, TextInput } from "../ui/fields";
+import { BrowserSection } from "./BrowserSection";
+import { ShortcutsSection } from "./ShortcutsSection";
 
-const SECTIONS = ["General", "Models", "Image generation", "Permissions", "Tools", "Web search", "System prompt"] as const;
+const SECTIONS = ["General", "Models", "Image generation", "Permissions", "Tools", "Web search", "Browser", "System prompt", "Shortcuts"] as const;
 
 function Section({ id, title, description, children }: { id: string; title: string; description?: string; children: ReactNode }) {
   return (
@@ -88,6 +91,19 @@ export function SettingsView() {
               <Row label="Appearance">
                 <Select value={settings.theme} onChange={setTheme} options={[{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }]} />
               </Row>
+              <Row
+                label="Messages sent while the agent works"
+                description="Steer interrupts the agent at its next step to read your message. Queue sends it once the agent is done. ⌘/Ctrl+Enter always does the other one."
+              >
+                <Select
+                  value={settings.enterBehavior}
+                  onChange={(enterBehavior) => save({ enterBehavior })}
+                  options={[
+                    { value: "steer", label: `Enter steers, ${formatBinding("Mod+Enter")} queues` },
+                    { value: "queue", label: `Enter queues, ${formatBinding("Mod+Enter")} steers` },
+                  ]}
+                />
+              </Row>
               <Row label="Automatic chat titles" description="Ask the model for a short title after the first reply.">
                 <Switch checked={settings.autoTitle} onChange={(autoTitle) => save({ autoTitle })} />
               </Row>
@@ -144,14 +160,15 @@ export function SettingsView() {
             </Section>
 
             <Section id="Tools" title="Tools" description="Choose which tools the agent can use. Disabled tools are never offered to the model.">
-              {Object.entries(TOOL_DESCRIPTIONS).map(([name, description]) => (
-                <Row key={name} label={name} description={`${description}${WRITE_TOOLS.has(name) ? " · needs write permission" : ""}`}>
+              {/* generate_image is switched on by picking an image model above. */}
+              {TOOL_NAMES.filter((name) => name !== GENERATE_IMAGE).map((name) => (
+                <Row key={name} label={toolInfoByName(name).label} description={`${toolInfoByName(name).description}${WRITE_TOOLS.has(name) ? " · needs write permission" : ""}`}>
                   <Switch checked={settings.enabledTools.includes(name)} onChange={(on) => toggleTool(name, on)} label={name} />
                 </Row>
               ))}
             </Section>
 
-            <Section id="Web search" title="Web search" description="Web access is off by default and enabled per chat with the Web toggle in the composer.">
+            <Section id="Web search" title="Web search" description="Web tools can be turned off per chat from the Tools menu in the composer.">
               <Field label="Search provider">
                 <Select
                   value={settings.searchProvider}
@@ -169,7 +186,19 @@ export function SettingsView() {
               )}
             </Section>
 
-            <Section id="System prompt" title="Global system prompt" description="Added to every chat, before project instructions and the chat's own prompt.">
+            <Section
+              id="Browser"
+              title="Browser"
+              description="Lets the agent use your Chrome — your tabs and sign-ins — through the Hearth Browser Control extension, with a live view in the chat (globe button)."
+            >
+              <BrowserSection />
+            </Section>
+
+            <Section
+              id="System prompt"
+              title="Global system prompt"
+              description="Your instructions for every chat, after the app system prompt and before project instructions and the chat's own prompt. See both in a chat's settings (gear icon)."
+            >
               <TextArea
                 rows={8}
                 value={prompt}
@@ -178,6 +207,10 @@ export function SettingsView() {
                 placeholder="e.g. I'm a backend developer on macOS. Prefer concise answers and TypeScript examples."
                 className="font-mono text-[13px]"
               />
+            </Section>
+
+            <Section id="Shortcuts" title="Shortcuts" description="Click a shortcut, then press the new key combination. Esc cancels.">
+              <ShortcutsSection />
             </Section>
           </div>
         </div>

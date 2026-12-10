@@ -1,33 +1,50 @@
 import { useEffect } from "react";
+import { BrowserPanel } from "./components/browser/BrowserPanel";
 import { ChatView } from "./components/chat/ChatView";
 import { ProjectModal } from "./components/modals/ProjectModal";
 import { SearchModal } from "./components/search/SearchModal";
 import { Welcome } from "./components/onboarding/Welcome";
 import { SettingsView } from "./components/settings/SettingsView";
 import { Sidebar } from "./components/sidebar/Sidebar";
+import { TerminalPanel } from "./components/terminal/TerminalPanel";
 import { useAgentEvents } from "./hooks/useAgentEvents";
+import { useBrowserEvents } from "./hooks/useBrowserEvents";
 import { useOllamaStatus } from "./hooks/useOllamaStatus";
 import { useZoom } from "./hooks/useZoom";
+import { matchShortcut, shortcutRecording, type ShortcutAction } from "./lib/shortcuts";
 import { useApp } from "./store/app";
+
+function runShortcut(action: ShortcutAction) {
+  const app = useApp.getState();
+  switch (action) {
+    case "newChat":
+      return app.newChat();
+    case "search":
+      return app.setSearchOpen(!app.searchOpen);
+    case "settings":
+      return app.setView({ kind: "settings" });
+    case "toggleTheme":
+      return app.toggleTheme();
+    case "toggleTerminal":
+      return app.setTerminalOpen(!app.terminalOpen);
+    case "toggleBrowser":
+      return app.setBrowserOpen(!app.browserOpen);
+  }
+}
 
 function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
-      const app = useApp.getState();
-      if (e.key === "n") {
-        e.preventDefault();
-        app.newChat();
-      } else if (e.key === "k") {
-        e.preventDefault();
-        app.setSearchOpen(!app.searchOpen);
-      } else if (e.key === ",") {
-        e.preventDefault();
-        app.setView({ kind: "settings" });
-      }
+      if (shortcutRecording.active || e.repeat) return;
+      const action = matchShortcut(e, useApp.getState().settings?.shortcuts);
+      if (!action) return;
+      e.preventDefault();
+      e.stopPropagation();
+      runShortcut(action);
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    // Capture phase: shortcuts work even while the terminal has focus.
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
   }, []);
 }
 
@@ -48,6 +65,7 @@ function MainView() {
 export default function App() {
   const ready = useApp((s) => s.ready);
   useAgentEvents();
+  useBrowserEvents();
   useOllamaStatus();
   useShortcuts();
   useZoom();
@@ -63,6 +81,8 @@ export default function App() {
       <main className="min-w-0 flex-1">
         <MainView />
       </main>
+      <TerminalPanel />
+      <BrowserPanel />
       <ProjectModal />
       <SearchModal />
     </div>

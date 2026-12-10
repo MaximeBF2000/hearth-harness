@@ -31,7 +31,7 @@ pub async fn spawn(rt: &Runtime, parent: &Chat, args: &Value, cancel: &Cancellat
         title: Some(title.clone()),
         model: parent.model.clone(),
         permission_mode: Some(parent.permission_mode),
-        web_search: Some(parent.web_search),
+        disabled_tools: Some(parent.disabled_tools.clone()),
         system_prompt: None,
     }) {
         Ok(c) => c,

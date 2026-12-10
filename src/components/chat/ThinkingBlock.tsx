@@ -1,7 +1,10 @@
 import { cn } from "../../lib/cn";
 import { Brain, ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatDuration } from "../../lib/format";
+
+/** Distance from the bottom (px) under which we keep following new reasoning. */
+const STICK_THRESHOLD_PX = 24;
 
 interface ThinkingBlockProps {
   text: string;
@@ -13,12 +16,24 @@ interface ThinkingBlockProps {
 export function ThinkingBlock({ text, durationMs, live = false }: ThinkingBlockProps) {
   const [open, setOpen] = useState(live);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // Like the message list: follow new text only while the reader is at the bottom.
+  const stickRef = useRef(true);
 
   // Expanded while reasoning streams in, collapsed once the answer starts.
   useEffect(() => setOpen(live), [live]);
   useEffect(() => {
-    if (live && bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-  }, [text, live]);
+    if (open) stickRef.current = true;
+  }, [open]);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (live && el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [text, live, open]);
+
+  const onScroll = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
+  };
 
   return (
     <div className="rounded-xl border border-thinking-border bg-thinking-bg">
@@ -42,7 +57,8 @@ export function ThinkingBlock({ text, durationMs, live = false }: ThinkingBlockP
       {open && (
         <div
           ref={bodyRef}
-          className="selectable max-h-72 overflow-y-auto whitespace-pre-wrap px-4 pb-3 pl-10 text-[13px] leading-relaxed text-muted"
+          onScroll={onScroll}
+          className="selectable max-h-72 overflow-y-auto overscroll-contain whitespace-pre-wrap px-4 pb-3 pl-10 text-[13px] leading-relaxed text-muted"
         >
           {text}
         </div>

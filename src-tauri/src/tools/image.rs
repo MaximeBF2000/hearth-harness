@@ -2,6 +2,7 @@
 //! `POST /generate` and answers with PNG bytes.
 
 use super::{ToolOutput, arg_str, arg_u64, paths};
+use crate::db::messages::ImageRef;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
@@ -121,6 +122,25 @@ pub fn attachment_paths(dir: &Path, message_id: &str, images: &[String]) -> Vec<
         .collect()
 }
 
+/// Removes the image files of deleted messages: generated images and attachment
+/// copies. Only files directly inside `dir` are touched; failures are ignored
+/// since a leftover file is harmless.
+pub fn remove_image_files(dir: &Path, refs: &[ImageRef]) {
+    for path in refs.iter().filter_map(|r| r.generated_path.as_deref()).map(Path::new) {
+        if path.parent() == Some(dir) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    let attachment_prefixes: Vec<String> = refs.iter().map(|r| format!("attachment-{}-", r.message_id)).collect();
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if attachment_prefixes.iter().any(|prefix| name.starts_with(prefix)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Guesses the file extension from the first bytes of a base64-encoded image.
 fn image_extension(base64: &str) -> &'static str {
     match base64.get(..4) {
@@ -177,6 +197,59 @@ mod tests {
         let request = ImageRequest { model: IMAGE_MODELS[0].0, server_url: "http://127.0.0.1:9", output_dir: dir.path(), root: dir.path(), cancel: &cancel };
         let output = generate(&json!({ "prompt": "x" }), request).await;
         assert_eq!(output.meta["status"], "error");
+    }
+
+    #[test]
+    fn deleting_chats_removes_only_their_image_files() {
+        use crate::db::Db;
+        use crate::db::chats::NewChat;
+        use crate::db::messages::Message;
+        use crate::db::projects::ProjectInput;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open_in_memory().unwrap();
+        let project = db.create_project(ProjectInput { name: "P".into(), root_path: "/tmp".into(), instructions: String::new() }).unwrap();
+        let new_chat = |parent: Option<String>| {
+            db.create_chat(NewChat { project_id: Some(project.id.clone()), parent_chat_id: parent, model: "m".into(), ..Default::default() }).unwrap()
+        };
+        // Adds a generated image (tool message) and an attachment (user message) to a chat.
+        let add_images = |chat_id: &str, name: &str| {
+            let path = dir.path().join(format!("{name}.png"));
+            std::fs::write(&path, b"png").unwrap();
+            let mut tool = Message::new(chat_id, "tool");
+            tool.tool_name = Some(crate::tools::GENERATE_IMAGE.into());
+            tool.tool_meta = Some(json!({ "path": path.to_string_lossy() }));
+            db.insert_message(&tool).unwrap();
+            let mut user = Message::new(chat_id, "user");
+            user.images = vec![BASE64.encode(b"img")];
+            db.insert_message(&user).unwrap();
+            let attachment = attachment_paths(dir.path(), &user.id, &user.images).remove(0);
+            (path, attachment)
+        };
+
+        let chat = new_chat(None);
+        let subagent = new_chat(Some(chat.id.clone()));
+        let other = new_chat(None);
+        let (chat_image, chat_attachment) = add_images(&chat.id, "chat");
+        let (subagent_image, _) = add_images(&subagent.id, "subagent");
+        let (other_image, other_attachment) = add_images(&other.id, "other");
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        let mut stray = Message::new(&chat.id, "tool");
+        stray.tool_name = Some(crate::tools::GENERATE_IMAGE.into());
+        stray.tool_meta = Some(json!({ "path": outside.path().to_string_lossy() }));
+        db.insert_message(&stray).unwrap();
+
+        let refs = db.chat_image_refs(&chat.id).unwrap();
+        db.delete_chat(&chat.id).unwrap();
+        remove_image_files(dir.path(), &refs);
+        assert!(!chat_image.exists() && !chat_attachment.exists() && !subagent_image.exists());
+        assert!(other_image.exists() && other_attachment.exists());
+        assert!(outside.path().exists(), "files outside the images folder are never deleted");
+
+        let refs = db.project_image_refs(&project.id).unwrap();
+        db.delete_project(&project.id).unwrap();
+        remove_image_files(dir.path(), &refs);
+        assert!(!other_image.exists() && !other_attachment.exists());
     }
 
     #[test]

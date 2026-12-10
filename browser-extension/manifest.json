@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Hearth Browser Control",
+  "short_name": "Hearth",
+  "version": "1.0.0",
+  "description": "Lets the Hearth desktop app's AI agent see and operate tabs in this browser, with a live cursor and tab indicators.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAobydppjTLzvQGsbLQ6dV6Axc38r0Y/z3IoC2G5Q2D/ehFgRnfaay3KTlG0+tRbJpWxtMfp19hfnolAEZJFvpZVdW7QQOFB5sjMTlJ0ulOmvBgBJ+iQQHCwP6s+o27i2mfu/2Q1C8W1DteQangImZWUCT7mBDO1Ll4RLTvFGvsnzMQYCwMzjTuZNzKii0ztnwVtDZjV9QL3gJnI7XJ+9zT/Zmi47/vkkOVgxhgrLXgnMHtL2qjpMNmd1cq/u5O64cEKg7TtZVa5Rwpj4AVnd1pv2fw7Kzwk+SR7iM+CQOlIVUrU8LWuCHZxLfYreyHetzafB/I1wzsCkwGj9AAOO+zwIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["debugger", "tabs", "tabGroups", "scripting", "storage", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Hearth Browser Control",
+    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png" }
+  },
+  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" }
+}

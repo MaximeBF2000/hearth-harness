@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Hearth</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <img src="icons/icon-48.png" alt="" width="28" height="28" />
+    <div class="titles">
+      <h1>Hearth</h1>
+      <p>Browser control</p>
+    </div>
+    <span id="state" class="state"><span class="dot"></span><span id="state-text">…</span></span>
+  </header>
+
+  <section id="disconnected" class="card hidden">
+    <p class="strong">Waiting for Hearth</p>
+    <p class="muted">Open the Hearth app on this computer. The extension connects to it automatically.</p>
+    <button id="retry" type="button" class="secondary">Retry now</button>
+  </section>
+
+  <section id="sessions"></section>
+
+  <section id="empty" class="muted empty hidden">
+    No tab is controlled. When a chat uses the browser, its tabs appear here and in an orange “Hearth” tab group.
+  </section>
+
+  <footer>
+    <label class="toggle">
+      <input id="allow" type="checkbox" />
+      <span class="switch"></span>
+      <span>Allow Hearth to control tabs</span>
+    </label>
+    <details>
+      <summary>Connection</summary>
+      <div class="port-row">
+        <label for="port">Port</label>
+        <input id="port" type="number" min="1024" max="65535" />
+        <button id="save-port" type="button" class="secondary">Save</button>
+      </div>
+      <p class="muted small">Must match Settings → Browser in Hearth. Only Hearth on this computer (127.0.0.1) can connect.</p>
+    </details>
+  </footer>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

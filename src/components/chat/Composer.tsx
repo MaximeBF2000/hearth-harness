@@ -1,19 +1,34 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, FileText, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, CornerDownRight, FileText, ListEnd, Paperclip, Square, X } from "lucide-react";
 import { useFileDrop } from "../../hooks/useFileDrop";
 import { cn } from "../../lib/cn";
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { api, errorMessage } from "../../lib/api";
-import type { Attachment, PermissionMode } from "../../lib/types";
+import { formatBinding, IS_MAC } from "../../lib/shortcuts";
+import type { Attachment, FollowUpMode, PermissionMode } from "../../lib/types";
+import { useApp } from "../../store/app";
 import { IconButton } from "../ui/Button";
-import { ModelPicker, PermissionPicker, WebSearchToggle } from "./ComposerControls";
+import { ModelPicker, PermissionPicker, ToolsPicker } from "./ComposerControls";
+import { MentionEditor, type EditorMention, type MentionEditorHandle, type MentionEntity } from "./MentionEditor";
+import { MentionMenu, useMentionOptions, useSkills, type MentionOption } from "./MentionMenu";
 
-const MAX_TEXTAREA_HEIGHT_PX = 280;
+/** Absolute folder that `@path` mentions are relative to (the workspace for chats without a project). */
+function useRootPath(projectRoot: string | null): string | null {
+  const [workspace, setWorkspace] = useState<string | null>(null);
+  useEffect(() => {
+    if (!projectRoot) void api.workspaceDir().then(setWorkspace).catch(() => setWorkspace(null));
+  }, [projectRoot]);
+  return projectRoot ?? workspace;
+}
+
+function joinPath(root: string, relative: string): string {
+  return root.endsWith("/") ? root + relative : `${root}/${relative}`;
+}
 
 export interface ComposerOptions {
   model: string;
   permissionMode: PermissionMode;
-  webSearch: boolean;
+  disabledTools: string[];
 }
 
 export interface ComposerHandle {
@@ -24,10 +39,18 @@ export interface ComposerHandle {
 interface ComposerProps {
   options: ComposerOptions;
   onOptionsChange: (patch: Partial<ComposerOptions>) => void;
-  onSend: (content: string, images: string[]) => void;
+  /** `mode` says how to deliver it if the agent is working: steer or queue. */
+  onSend: (content: string, images: string[], mode: FollowUpMode) => void;
   onStop: () => void;
   running: boolean;
   supportsVision: boolean;
+  /** Project whose files (`@path`) and skills (`$name`) can be mentioned. */
+  projectId: string | null;
+  /** The project's root folder, for the full path of file mentions. */
+  rootPath: string | null;
+  skillsEnabled: boolean;
+  /** Shown attached above the input, e.g. the queue of pending messages. */
+  above?: ReactNode;
 }
 
 /** Inlines text attachments into the message so any model can read them. */
@@ -51,36 +74,76 @@ function readImageFile(file: File): Promise<Attachment> {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { options, onOptionsChange, onSend, onStop, running, supportsVision },
+  { options, onOptionsChange, onSend, onStop, running, supportsVision, projectId, rootPath, skillsEnabled, above },
   ref,
 ) {
   const [text, setText] = useState("");
+  const [mention, setMention] = useState<EditorMention | null>(null);
+  const [selected, setSelected] = useState(0);
+  /** A mention closed with Escape stays closed until the caret leaves it. */
+  const [dismissed, setDismissed] = useState<{ node: Text; start: number } | null>(null);
+  const [focused, setFocused] = useState(true);
+  const skills = useSkills(projectId, skillsEnabled);
+  const root = useRootPath(rootPath);
+  const activeMention =
+    focused && mention && !(dismissed && dismissed.node === mention.node && dismissed.start === mention.start) ? mention : null;
+  const mentionOptions = useMentionOptions(activeMention, skills, projectId);
+  const optionCount = mentionOptions?.length ?? 0;
+  useEffect(() => setSelected(0), [activeMention?.kind, activeMention?.query]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<MentionEditorHandle>(null);
 
   useImperativeHandle(ref, () => ({
-    setText: (value) => {
-      setText(value);
-      textareaRef.current?.focus();
-    },
-    focus: () => textareaRef.current?.focus(),
+    setText: (value) => editorRef.current?.setText(value),
+    focus: () => editorRef.current?.focus(),
   }));
 
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT_PX)}px`;
-  }, [text]);
+  const enterMode: FollowUpMode = useApp((s) => s.settings?.enterBehavior) ?? "steer";
+  const modMode: FollowUpMode = enterMode === "steer" ? "queue" : "steer";
+  const hasContent = text.trim().length > 0 || attachments.length > 0;
+  const canSend = hasContent && !!options.model;
 
-  const canSend = !running && (text.trim().length > 0 || attachments.length > 0) && !!options.model;
+  const pickMention = (option: MentionOption) => {
+    if (!activeMention) return;
+    const entity: MentionEntity =
+      activeMention.kind === "skill"
+        ? { kind: "skill", value: option.value, label: option.label, tooltipTitle: `$${option.value}`, tooltipBody: option.detail }
+        : {
+            kind: "file",
+            value: option.value,
+            label: option.label.split("/").pop() || option.label,
+            tooltipTitle: root ? joinPath(root, option.label) : option.label,
+          };
+    editorRef.current?.insertMention(activeMention, entity);
+  };
 
-  const submit = () => {
+  /** Keyboard navigation in the mention menu; returns true when the key was used. */
+  const mentionKey = (e: React.KeyboardEvent): boolean => {
+    if (!activeMention) return false;
+    if (e.key === "Escape") {
+      setDismissed({ node: activeMention.node, start: activeMention.start });
+      return true;
+    }
+    if (optionCount === 0) return false;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      setSelected((i) => (i + step + optionCount) % optionCount);
+      return true;
+    }
+    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+      const option = mentionOptions?.[selected];
+      if (option) pickMention(option);
+      return true;
+    }
+    return false;
+  };
+
+  const submit = (mode: FollowUpMode = enterMode) => {
     if (!canSend) return;
     const images = attachments.filter((a) => a.kind === "image").map((a) => a.data);
-    onSend(buildContent(text, attachments), images);
-    setText("");
+    onSend(buildContent(text, attachments), images, mode);
+    editorRef.current?.clear();
     setAttachments([]);
     setError(null);
   };
@@ -101,7 +164,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setError(errorMessage(e));
       }
     }
-    textareaRef.current?.focus();
+    editorRef.current?.focus();
   };
 
   const pickFiles = async () => {
@@ -120,6 +183,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   return (
     <div className="mx-auto w-full max-w-[920px] px-8 pb-5">
+      {above}
       <div
         className={cn(
           "relative rounded-2xl border border-border-strong/70 bg-surface shadow-sm transition-colors focus-within:border-accent/50",
@@ -153,34 +217,71 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             ))}
           </div>
         )}
-        <textarea
-          ref={textareaRef}
-          value={text}
-          autoFocus
-          rows={2}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={onPaste}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          placeholder="Ask Hearth to do anything…"
-          className="block w-full resize-none bg-transparent px-5 pb-2 pt-4 text-[15px] leading-relaxed text-fg outline-none placeholder:text-faint"
-        />
+        {activeMention && (
+          <MentionMenu
+            kind={activeMention.kind}
+            options={mentionOptions}
+            selected={selected}
+            onHover={setSelected}
+            onPick={pickMention}
+          />
+        )}
+        <div onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
+          <MentionEditor
+            ref={editorRef}
+            triggers={{ skill: skillsEnabled && skills.length > 0, file: true }}
+            onChange={setText}
+            onMentionChange={(next) => {
+              setMention(next);
+              if (!next || next.node !== dismissed?.node || next.start !== dismissed.start) setDismissed(null);
+            }}
+            onPaste={onPaste}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (mentionKey(e)) {
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+                submit(mod ? modMode : enterMode);
+              }
+            }}
+            placeholder={skillsEnabled && skills.length > 0 ? "Ask Hearth to do anything… ($ for skills, @ for files)" : "Ask Hearth to do anything… (@ for files)"}
+            className="composer-input block max-h-[280px] min-h-[76px] w-full overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-5 pb-2 pt-4 text-[15px] leading-relaxed text-fg outline-none"
+          />
+        </div>
         <div className="flex items-center gap-2 px-3 pb-3">
           <IconButton label="Attach files" onClick={pickFiles} className="h-8 w-8 border border-border bg-surface">
             <Paperclip size={16} />
           </IconButton>
           <ModelPicker value={options.model} onChange={(model) => onOptionsChange({ model })} />
           <PermissionPicker value={options.permissionMode} onChange={(permissionMode) => onOptionsChange({ permissionMode })} />
-          <WebSearchToggle value={options.webSearch} onChange={(webSearch) => onOptionsChange({ webSearch })} />
+          <ToolsPicker disabled={options.disabledTools} onChange={(disabledTools) => onOptionsChange({ disabledTools })} />
           <div className="flex-1" />
           {error && (
             <span className="max-w-64 truncate text-[12px] text-danger" title={error}>
               {error}
             </span>
+          )}
+          {running && hasContent && (
+            <button
+              type="button"
+              onClick={() => submit(enterMode)}
+              disabled={!canSend}
+              aria-label={enterMode === "steer" ? "Steer" : "Queue"}
+              title={
+                enterMode === "steer"
+                  ? `Steer: interrupt the agent with this message (↵) · Queue it instead (${formatBinding("Mod+Enter")})`
+                  : `Queue: send once the agent is done (↵) · Steer instead (${formatBinding("Mod+Enter")})`
+              }
+              className="flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-[13px] font-medium text-fg transition-colors hover:bg-surface-2 disabled:opacity-40"
+            >
+              {enterMode === "steer" ? <CornerDownRight size={15} /> : <ListEnd size={15} />}
+              {enterMode === "steer" ? "Steer" : "Queue"}
+            </button>
           )}
           {running ? (
             <button
@@ -195,7 +296,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ) : (
             <button
               type="button"
-              onClick={submit}
+              onClick={() => submit()}
               disabled={!canSend}
               aria-label="Send"
               title={options.model ? "Send (↵)" : "Select a model first"}

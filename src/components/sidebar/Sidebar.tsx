@@ -2,6 +2,7 @@ import { cn } from "../../lib/cn";
 import { Moon, Plus, Search, Settings, Sun } from "lucide-react";
 import { useMemo } from "react";
 import type { Chat } from "../../lib/types";
+import { formatBinding, resolveBindings } from "../../lib/shortcuts";
 import { useApp } from "../../store/app";
 import { EmptyBox } from "../onboarding/Illustrations";
 import { Flame } from "../ui/Flame";
@@ -19,28 +20,34 @@ function OllamaIndicator() {
   );
 }
 
+/** One switch: a click anywhere on it flips between light and dark. */
 function ThemeToggle() {
   const theme = useApp((s) => s.settings?.theme ?? "dark");
   const setTheme = useApp((s) => s.setTheme);
-  const option = (value: "light" | "dark", icon: React.ReactNode) => (
-    <button
-      type="button"
-      aria-label={`${value} theme`}
-      title={`${value === "light" ? "Light" : "Dark"} theme`}
-      onClick={() => setTheme(value)}
+  const next = theme === "light" ? "dark" : "light";
+  const knob = (value: "light" | "dark", icon: React.ReactNode) => (
+    <span
       className={cn(
         "flex h-7 w-7 items-center justify-center rounded-full transition-colors",
-        theme === value ? "bg-accent text-accent-fg" : "text-faint hover:text-fg",
+        theme === value ? "bg-accent text-accent-fg" : "text-faint group-hover:text-fg",
       )}
     >
       {icon}
-    </button>
+    </span>
   );
   return (
-    <div className="flex items-center gap-0.5 rounded-full border border-border bg-surface p-0.5">
-      {option("light", <Sun size={15} />)}
-      {option("dark", <Moon size={15} />)}
-    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={theme === "dark"}
+      aria-label="Dark theme"
+      title={`Switch to ${next} theme (${formatBinding(resolveBindings(useApp.getState().settings?.shortcuts).toggleTheme)})`}
+      onClick={() => setTheme(next)}
+      className="group flex items-center gap-0.5 rounded-full border border-border bg-surface p-0.5"
+    >
+      {knob("light", <Sun size={15} />)}
+      {knob("dark", <Moon size={15} />)}
+    </button>
   );
 }
 
@@ -49,6 +56,8 @@ export function Sidebar() {
   const chats = useApp((s) => s.chats);
   const view = useApp((s) => s.view);
   const { newChat, openProjectModal, setView, setSearchOpen } = useApp.getState();
+  const shortcuts = useApp((s) => s.settings?.shortcuts);
+  const bindings = useMemo(() => resolveBindings(shortcuts), [shortcuts]);
   const visibleProjects = useMemo(() => projects.filter((p) => !p.hidden), [projects]);
   const hiddenProjects = useMemo(() => projects.filter((p) => p.hidden), [projects]);
 
@@ -83,7 +92,7 @@ export function Sidebar() {
         >
           <Plus size={17} strokeWidth={2.4} />
           New chat
-          <span className="ml-auto text-[11px] font-medium opacity-60">⌘N</span>
+          <span className="ml-auto text-[11px] font-medium opacity-60">{formatBinding(bindings.newChat)}</span>
         </button>
         <button
           type="button"
@@ -92,7 +101,7 @@ export function Sidebar() {
         >
           <Search size={15} />
           Search chats
-          <span className="ml-auto text-[11px] font-medium text-faint">⌘K</span>
+          <span className="ml-auto text-[11px] font-medium text-faint">{formatBinding(bindings.search)}</span>
         </button>
       </div>
 

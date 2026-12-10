@@ -12,6 +12,7 @@ macro_rules! try_arg {
 }
 
 mod bash;
+pub mod browser;
 mod fs;
 pub mod image;
 mod paths;
@@ -25,14 +26,25 @@ use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 pub const SPAWN_SUBAGENT: &str = "spawn_subagent";
+pub const ACTIVATE_SKILL: &str = "activate_skill";
+/// Toggle covering every chat history tool (`list_chats`, `search_chats`, …).
+pub const CHAT_HISTORY: &str = "chat_history";
+pub const CHAT_HISTORY_TOOLS: [&str; 4] = ["list_projects", "list_chats", "search_chats", "read_chat"];
 /// Offered only when an image model is picked in Settings (it is not in `ALL_TOOL_NAMES`).
 pub const GENERATE_IMAGE: &str = "generate_image";
-pub const WEB_TOOLS: [&str; 2] = ["web_search", "web_fetch"];
+/// Switch covering both web tools. It keeps the id of the old `web_search`
+/// switch, so saved settings and chats need no migration.
+pub const WEB: &str = "web_search";
 
-pub const ALL_TOOL_NAMES: [&str; 10] = [
+/// Every tool toggle (what Settings and the composer switch on and off). A
+/// toggle is a tool name, or a group name covering several tools.
+pub const ALL_TOOL_NAMES: [&str; 12] = [
     "read_file", "list_dir", "glob", "grep", "write_file", "edit_file", "bash",
-    "web_search", "web_fetch", SPAWN_SUBAGENT,
+    WEB, SPAWN_SUBAGENT, ACTIVATE_SKILL, CHAT_HISTORY, browser::BROWSER,
 ];
+/// Toggles added after the first release, switched on once for existing settings
+/// (see `Settings::upgrade`), in release order.
+pub const ADDED_TOOLS: [&[&str]; 2] = [&[ACTIVATE_SKILL, CHAT_HISTORY], &[browser::BROWSER]];
 
 /// Maximum characters of tool output handed back to the model.
 pub const MAX_OUTPUT_CHARS: usize = 30_000;
@@ -48,6 +60,8 @@ pub enum ToolKind {
 
 pub struct ToolSpec {
     pub name: &'static str,
+    /// The switch that enables this tool: its own name, or its group's.
+    pub toggle: &'static str,
     pub kind: ToolKind,
     pub description: &'static str,
     pub parameters: fn() -> Value,
@@ -67,22 +81,25 @@ pub struct ToolOutput {
     pub content: String,
     /// Display details for the UI (status, duration, structured data).
     pub meta: Value,
+    /// Base64 images the model sees with the result (browser screenshots).
+    pub images: Vec<String>,
 }
 
 impl ToolOutput {
     pub fn ok(content: impl Into<String>, details: Value) -> Self {
-        Self { content: truncate(content.into()), meta: with_status(details, "ok") }
+        Self { content: truncate(content.into()), meta: with_status(details, "ok"), images: Vec::new() }
     }
 
     pub fn error(message: impl Into<String>) -> Self {
         let message = message.into();
-        Self { content: format!("Error: {message}"), meta: json!({ "status": "error", "error": message }) }
+        Self { content: format!("Error: {message}"), meta: json!({ "status": "error", "error": message }), images: Vec::new() }
     }
 
     pub fn denied(reason: &str) -> Self {
         Self {
             content: format!("The user did not allow this action. Reason: {reason}. Do not retry the same action; adapt or ask the user."),
             meta: json!({ "status": "denied", "error": reason }),
+            images: Vec::new(),
         }
     }
 }
@@ -109,7 +126,12 @@ pub fn truncate(mut text: String) -> String {
 }
 
 pub fn spec(name: &str) -> Option<&'static ToolSpec> {
-    SPECS.iter().find(|s| s.name == name)
+    all_specs().find(|s| s.name == name)
+}
+
+/// Every tool, built-in and browser.
+pub fn all_specs() -> impl Iterator<Item = &'static ToolSpec> {
+    SPECS.iter().chain(browser::SPECS.iter())
 }
 
 pub fn ollama_definition(spec: &ToolSpec) -> Value {
@@ -162,6 +184,7 @@ pub fn arg_bool(args: &Value, key: &str) -> bool {
 pub static SPECS: &[ToolSpec] = &[
     ToolSpec {
         name: "read_file",
+        toggle: "read_file",
         kind: ToolKind::Read,
         description: "Read a text file. Returns numbered lines. Use offset/limit for large files.",
         parameters: || json!({
@@ -176,6 +199,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "list_dir",
+        toggle: "list_dir",
         kind: ToolKind::Read,
         description: "List the entries of a directory (directories end with /).",
         parameters: || json!({
@@ -185,6 +209,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "glob",
+        toggle: "glob",
         kind: ToolKind::Read,
         description: "Find files by glob pattern (e.g. `src/**/*.ts`). Respects .gitignore.",
         parameters: || json!({
@@ -195,6 +220,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "grep",
+        toggle: "grep",
         kind: ToolKind::Read,
         description: "Search file contents with a regular expression. Returns matching lines as path:line: text. Respects .gitignore.",
         parameters: || json!({
@@ -210,6 +236,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "write_file",
+        toggle: "write_file",
         kind: ToolKind::Write,
         description: "Create or overwrite a file with the given content. Parent directories are created.",
         parameters: || json!({
@@ -223,6 +250,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "edit_file",
+        toggle: "edit_file",
         kind: ToolKind::Write,
         description: "Replace an exact string in a file. `old_string` must match exactly once unless replace_all is true. Read the file first.",
         parameters: || json!({
@@ -238,6 +266,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "bash",
+        toggle: "bash",
         kind: ToolKind::Write,
         description: "Run a shell command in the project root and return its output and exit code.",
         parameters: || json!({
@@ -251,6 +280,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "web_search",
+        toggle: WEB,
         kind: ToolKind::Read,
         description: "Search the web. Returns titles, URLs and snippets. Use web_fetch to read a result.",
         parameters: || json!({
@@ -264,6 +294,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "web_fetch",
+        toggle: WEB,
         kind: ToolKind::Read,
         description: "Fetch a web page and return its readable text content.",
         parameters: || json!({
@@ -274,6 +305,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: SPAWN_SUBAGENT,
+        toggle: SPAWN_SUBAGENT,
         kind: ToolKind::Read,
         description: "Delegate a self-contained task to a subagent that runs in its own chat thread with the same tools. \
             By default waits and returns the subagent's final answer. Set background=true to start an independent thread and continue immediately.",
@@ -289,6 +321,7 @@ pub static SPECS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: GENERATE_IMAGE,
+        toggle: GENERATE_IMAGE,
         kind: ToolKind::Read,
         description: "Generate an image from a text prompt with a local image model. The image is shown to the user and saved; the result gives its file path. \
             To edit an image or make a variation of it (one generated earlier or attached by the user), pass its file path in reference_images \
@@ -306,6 +339,77 @@ pub static SPECS: &[ToolSpec] = &[
                 }
             },
             "required": ["prompt"]
+        }),
+    },
+    ToolSpec {
+        name: ACTIVATE_SKILL,
+        toggle: ACTIVATE_SKILL,
+        kind: ToolKind::Read,
+        description: "Load the full instructions of a skill listed in <available_skills> (or one the user named). \
+            Call it as soon as a task matches a skill's description, then follow the instructions it returns.",
+        parameters: || json!({
+            "type": "object",
+            "properties": { "name": { "type": "string", "description": "The skill's name" } },
+            "required": ["name"]
+        }),
+    },
+    ToolSpec {
+        name: "list_projects",
+        toggle: CHAT_HISTORY,
+        kind: ToolKind::Read,
+        description: "List the user's projects in Hearth (id, name, folder, number of chats, last activity). \
+            Use a project's name or id as the `project` filter of list_chats and search_chats.",
+        parameters: || json!({ "type": "object", "properties": {} }),
+    },
+    ToolSpec {
+        name: "list_chats",
+        toggle: CHAT_HISTORY,
+        kind: ToolKind::Read,
+        description: "List the user's past conversations in Hearth, most recent first: id, title, project, dates and message count. \
+            Covers all projects unless `project` is given. Then use read_chat to see what was said.",
+        parameters: || json!({
+            "type": "object",
+            "properties": {
+                "since": { "type": "string", "description": "Only chats active on or after this date: YYYY-MM-DD, or a relative period like `30d`, `6m`, `1y`" },
+                "until": { "type": "string", "description": "Only chats active before this date (YYYY-MM-DD or relative)" },
+                "project": { "type": "string", "description": "Only chats of this project (name or id from list_projects; `none` for chats without a project). Omit to cover all projects" },
+                "limit": { "type": "integer", "description": "Default 50, max 200" },
+                "offset": { "type": "integer", "description": "For paging, default 0" },
+                "include_subagents": { "type": "boolean", "description": "Include subagent threads (default false)" }
+            }
+        }),
+    },
+    ToolSpec {
+        name: "search_chats",
+        toggle: CHAT_HISTORY,
+        kind: ToolKind::Read,
+        description: "Full-text search over the user's past conversations (titles and messages), across all projects or within one. Returns matching chats with an excerpt.",
+        parameters: || json!({
+            "type": "object",
+            "properties": {
+                "query": { "type": "string", "description": "Words to look for" },
+                "project": { "type": "string", "description": "Only chats of this project (name or id from list_projects; `none` for chats without a project). Omit to cover all projects" },
+                "since": { "type": "string", "description": "YYYY-MM-DD or relative (`30d`, `6m`)" },
+                "until": { "type": "string" },
+                "limit": { "type": "integer", "description": "Default 20" }
+            },
+            "required": ["query"]
+        }),
+    },
+    ToolSpec {
+        name: "read_chat",
+        toggle: CHAT_HISTORY,
+        kind: ToolKind::Read,
+        description: "Read the messages of one past conversation (user and assistant text; tool calls are summarized). Use offset/limit for long chats.",
+        parameters: || json!({
+            "type": "object",
+            "properties": {
+                "chat_id": { "type": "string" },
+                "offset": { "type": "integer", "description": "Index of the first message, default 0" },
+                "limit": { "type": "integer", "description": "Maximum messages, default 40" },
+                "include_tool_output": { "type": "boolean", "description": "Include tool results (default false)" }
+            },
+            "required": ["chat_id"]
         }),
     },
 ];

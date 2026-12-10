@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api, errorMessage, type ApprovalDecision } from "../lib/api";
-import type { AgentEvent, Message, PendingApproval } from "../lib/types";
+import type { AgentEvent, FollowUpMode, Message, PendingApproval } from "../lib/types";
 import { useApp } from "./app";
 
 export interface StreamingMessage {
@@ -12,6 +12,13 @@ export interface StreamingMessage {
   thinkingEndedAt: number | null;
 }
 
+/** A message waiting for the agent to finish before it is sent. */
+export interface QueuedMessage {
+  id: string;
+  content: string;
+  images: string[];
+}
+
 interface ChatState {
   messages: Record<string, Message[]>;
   streaming: Record<string, StreamingMessage | null>;
@@ -20,11 +27,25 @@ interface ChatState {
   activeTools: Record<string, boolean>;
   approvals: Record<string, PendingApproval>;
   errors: Record<string, string | null>;
+  /** Follow-ups sent in order once the current run finishes. */
+  queued: Record<string, QueuedMessage[]>;
+  /** Steering messages handed to the running agent, not yet injected. */
+  steering: Record<string, Message[]>;
+  /** The queue doesn't auto-send after a stop or an error, until the next run. */
+  onHold: Record<string, boolean>;
+  /** Chats the user stopped, so their queue is held instead of sent. */
+  stopping: Record<string, boolean>;
 
   load: (chatId: string, force?: boolean) => Promise<void>;
   syncRuntime: () => Promise<void>;
   handleEvent: (event: AgentEvent) => void;
   send: (chatId: string, content: string, images?: string[], replaceFrom?: string) => Promise<void>;
+  /** Sends now when idle; while running, steers or queues depending on `mode`. */
+  submit: (chatId: string, content: string, images: string[], mode: FollowUpMode) => Promise<void>;
+  steer: (chatId: string, content: string, images: string[]) => Promise<void>;
+  /** Sends a queued message right away: steers the running agent, or starts it. */
+  sendQueuedNow: (chatId: string, id: string) => Promise<void>;
+  removeQueued: (chatId: string, id: string) => void;
   regenerate: (chatId: string) => Promise<void>;
   stop: (chatId: string) => Promise<void>;
   respond: (requestId: string, decision: ApprovalDecision) => Promise<void>;
@@ -48,6 +69,10 @@ export const useChats = create<ChatState>((set, get) => ({
   activeTools: {},
   approvals: {},
   errors: {},
+  queued: {},
+  steering: {},
+  onHold: {},
+  stopping: {},
 
   load: async (chatId, force = false) => {
     if (get().messages[chatId] && !force) return;
@@ -73,14 +98,34 @@ export const useChats = create<ChatState>((set, get) => ({
 
     switch (event.type) {
       case "run_started":
-        set({ running: { ...s.running, [event.chatId]: true }, errors: { ...s.errors, [event.chatId]: null } });
-        break;
-      case "run_finished":
         set({
-          running: without(s.running, event.chatId),
-          streaming: { ...s.streaming, [event.chatId]: null },
-          errors: { ...s.errors, [event.chatId]: event.error },
+          running: { ...s.running, [event.chatId]: true },
+          errors: { ...s.errors, [event.chatId]: null },
+          onHold: without(s.onHold, event.chatId),
         });
+        break;
+      case "run_finished": {
+        const chatId = event.chatId;
+        const stopped = !!s.stopping[chatId];
+        // Steering the run never read (it was stopped) goes back to the queue, first.
+        const unread: QueuedMessage[] = (s.steering[chatId] ?? []).map((m) => ({ id: m.id, content: m.content, images: m.images }));
+        const queue = [...unread, ...(s.queued[chatId] ?? [])];
+        const hold = queue.length > 0 && (stopped || !!event.error);
+        set({
+          running: without(s.running, chatId),
+          streaming: { ...s.streaming, [chatId]: null },
+          errors: { ...s.errors, [chatId]: event.error },
+          steering: without(s.steering, chatId),
+          stopping: without(s.stopping, chatId),
+          queued: { ...s.queued, [chatId]: queue },
+          onHold: hold ? { ...s.onHold, [chatId]: true } : without(s.onHold, chatId),
+        });
+        if (!hold && queue.length > 0) void get().sendQueuedNow(chatId, queue[0].id);
+        break;
+      }
+      case "user_message":
+        set({ steering: { ...s.steering, [event.chatId]: (s.steering[event.chatId] ?? []).filter((m) => m.id !== event.message.id) } });
+        appendMessage(event.chatId, event.message);
         break;
       case "assistant_start":
         set({
@@ -153,6 +198,41 @@ export const useChats = create<ChatState>((set, get) => ({
     }
   },
 
+  submit: async (chatId, content, images, mode) => {
+    if (!get().running[chatId]) return get().send(chatId, content, images);
+    if (mode === "steer") return get().steer(chatId, content, images);
+    const item: QueuedMessage = { id: crypto.randomUUID(), content, images };
+    set({ queued: { ...get().queued, [chatId]: [...(get().queued[chatId] ?? []), item] } });
+  },
+
+  steer: async (chatId, content, images) => {
+    try {
+      const { message, pending } = await api.steerMessage({ chatId, content, images });
+      if (pending) {
+        set({ steering: { ...get().steering, [chatId]: [...(get().steering[chatId] ?? []), message] } });
+      } else {
+        // The run ended meanwhile: it was sent as a normal message.
+        const list = get().messages[chatId] ?? [];
+        set({ messages: { ...get().messages, [chatId]: chronological([...list, message]) }, running: { ...get().running, [chatId]: true } });
+      }
+    } catch (error) {
+      set({ errors: { ...get().errors, [chatId]: errorMessage(error) } });
+    }
+  },
+
+  sendQueuedNow: async (chatId, id) => {
+    const item = (get().queued[chatId] ?? []).find((q) => q.id === id);
+    if (!item) return;
+    get().removeQueued(chatId, id);
+    if (get().running[chatId]) await get().steer(chatId, item.content, item.images);
+    else await get().send(chatId, item.content, item.images);
+  },
+
+  removeQueued: (chatId, id) => {
+    const rest = (get().queued[chatId] ?? []).filter((q) => q.id !== id);
+    set({ queued: { ...get().queued, [chatId]: rest }, ...(rest.length === 0 && { onHold: without(get().onHold, chatId) }) });
+  },
+
   regenerate: async (chatId) => {
     const list = get().messages[chatId] ?? [];
     const lastUser = list.map((m) => m.role).lastIndexOf("user");
@@ -170,6 +250,7 @@ export const useChats = create<ChatState>((set, get) => ({
   },
 
   stop: async (chatId) => {
+    if (get().running[chatId]) set({ stopping: { ...get().stopping, [chatId]: true } });
     await api.stopRun(chatId);
   },
 

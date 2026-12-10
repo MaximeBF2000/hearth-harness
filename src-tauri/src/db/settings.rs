@@ -5,6 +5,7 @@ use super::Db;
 use anyhow::Result;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const SETTINGS_KEY: &str = "app";
 
@@ -37,6 +38,19 @@ pub struct Settings {
     /// Image model id for the `generate_image` tool. Empty disables image generation.
     pub image_model: String,
     pub image_server_url: String,
+    /// Keyboard shortcuts overridden by the user: action id → binding (e.g. "Mod+J").
+    pub shortcuts: BTreeMap<String, String>,
+    /// What Enter does while the agent works: "steer" (interrupt it with the
+    /// message) or "queue" (send it once the agent is done). ⌘/Ctrl+Enter does the other.
+    pub enter_behavior: String,
+    /// Lets the Hearth Browser Control extension connect (browser_* tools).
+    pub browser_enabled: bool,
+    /// Loopback port the extension connects to.
+    pub browser_port: u16,
+    /// How many batches of `tools::ADDED_TOOLS` these settings have seen. Missing
+    /// in settings saved before tools were added, hence 0 there.
+    #[serde(default)]
+    pub tools_version: usize,
 }
 
 impl Default for Settings {
@@ -57,6 +71,11 @@ impl Default for Settings {
             theme: "dark".to_string(),
             image_model: String::new(),
             image_server_url: DEFAULT_IMAGE_SERVER_URL.to_string(),
+            shortcuts: BTreeMap::new(),
+            enter_behavior: "steer".to_string(),
+            browser_enabled: true,
+            browser_port: crate::browser::DEFAULT_PORT,
+            tools_version: crate::tools::ADDED_TOOLS.len(),
         }
     }
 }
@@ -68,6 +87,19 @@ impl Settings {
         }
         self.enabled_tools.iter().any(|t| t == name)
     }
+
+    /// Switches on, once, the tools released after these settings were saved.
+    fn upgrade(mut self) -> Self {
+        for added in crate::tools::ADDED_TOOLS.iter().skip(self.tools_version) {
+            for name in *added {
+                if !self.enabled_tools.iter().any(|t| t == name) {
+                    self.enabled_tools.push(name.to_string());
+                }
+            }
+        }
+        self.tools_version = crate::tools::ADDED_TOOLS.len();
+        self
+    }
 }
 
 impl Db {
@@ -76,7 +108,7 @@ impl Db {
             .conn()
             .query_row("SELECT value FROM settings WHERE key = ?1", [SETTINGS_KEY], |r| r.get(0))
             .ok();
-        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+        Ok(raw.and_then(|s| serde_json::from_str::<Settings>(&s).ok()).map(Settings::upgrade).unwrap_or_default())
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
@@ -85,5 +117,23 @@ impl Db {
             params![SETTINGS_KEY, serde_json::to_string(settings)?],
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_tools_are_switched_on_once_for_old_settings() {
+        let old: Settings = serde_json::from_str(r#"{"enabledTools":["read_file"]}"#).unwrap();
+        let upgraded = old.upgrade();
+        assert!(upgraded.tool_enabled(crate::tools::CHAT_HISTORY) && upgraded.tool_enabled("read_file"));
+
+        // Once seen, a tool the user turns off stays off.
+        let mut off = upgraded.clone();
+        off.enabled_tools.retain(|t| t != crate::tools::CHAT_HISTORY);
+        let saved: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!saved.upgrade().tool_enabled(crate::tools::CHAT_HISTORY));
     }
 }

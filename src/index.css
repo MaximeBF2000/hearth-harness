@@ -107,10 +107,12 @@ body {
   -webkit-user-select: none;
 }
 
-/* Conversation text, inputs and code stay selectable for easy copy. */
+/* Conversation text, inputs and code stay selectable for easy copy.
+   Editable fields must be too: WebKit breaks editing under user-select: none. */
 .selectable,
 input,
 textarea,
+[contenteditable="true"],
 pre,
 code {
   user-select: text;
@@ -233,4 +235,32 @@ button {
 
 .glow {
   filter: drop-shadow(0 0 18px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+
+/* Composer: placeholder of the contenteditable field and mention chips. */
+.composer-input[data-empty]::before {
+  content: attr(data-placeholder);
+  color: var(--faint);
+  pointer-events: none;
+}
+.mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  margin: 0 0.05em;
+  padding: 0 0.4em;
+  border-radius: 0.4em;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+  line-height: 1.45;
+  vertical-align: baseline;
+  white-space: nowrap;
+  cursor: default;
+  user-select: all;
+}
+.mention-chip svg {
+  width: 0.95em;
+  height: 0.95em;
+  flex-shrink: 0;
 }

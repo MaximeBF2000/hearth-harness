@@ -42,7 +42,8 @@ pub struct Chat {
     pub system_prompt: String,
     pub model: String,
     pub permission_mode: PermissionMode,
-    pub web_search: bool,
+    /// Tools turned off for this chat; every other globally enabled tool is offered.
+    pub disabled_tools: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -55,7 +56,7 @@ pub struct NewChat {
     pub title: Option<String>,
     pub model: String,
     pub permission_mode: Option<PermissionMode>,
-    pub web_search: Option<bool>,
+    pub disabled_tools: Option<Vec<String>>,
     pub system_prompt: Option<String>,
 }
 
@@ -67,10 +68,20 @@ pub struct ChatPatch {
     pub system_prompt: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<PermissionMode>,
-    pub web_search: Option<bool>,
+    pub disabled_tools: Option<Vec<String>>,
 }
 
 pub const DEFAULT_CHAT_TITLE: &str = "New chat";
+
+impl Chat {
+    pub fn tool_enabled(&self, name: &str) -> bool {
+        !self.disabled_tools.iter().any(|t| t == name)
+    }
+}
+
+fn tools_json(tools: &[String]) -> String {
+    serde_json::to_string(tools).unwrap_or_else(|_| "[]".into())
+}
 
 fn from_row(row: &Row) -> rusqlite::Result<Chat> {
     let mode: String = row.get("permission_mode")?;
@@ -82,7 +93,7 @@ fn from_row(row: &Row) -> rusqlite::Result<Chat> {
         system_prompt: row.get("system_prompt")?,
         model: row.get("model")?,
         permission_mode: PermissionMode::parse(&mode),
-        web_search: row.get::<_, i64>("web_search")? != 0,
+        disabled_tools: serde_json::from_str(&row.get::<_, String>("disabled_tools")?).unwrap_or_default(),
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -112,16 +123,16 @@ impl Db {
             system_prompt: input.system_prompt.unwrap_or_default(),
             model: input.model,
             permission_mode: input.permission_mode.unwrap_or(PermissionMode::AskForWrite),
-            web_search: input.web_search.unwrap_or(false),
+            disabled_tools: input.disabled_tools.unwrap_or_default(),
             created_at: now,
             updated_at: now,
         };
         self.conn().execute(
-            "INSERT INTO chats (id, project_id, parent_chat_id, title, system_prompt, model, permission_mode, web_search, created_at, updated_at)
+            "INSERT INTO chats (id, project_id, parent_chat_id, title, system_prompt, model, permission_mode, disabled_tools, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 chat.id, chat.project_id, chat.parent_chat_id, chat.title, chat.system_prompt,
-                chat.model, chat.permission_mode.as_str(), chat.web_search as i64, chat.created_at, chat.updated_at
+                chat.model, chat.permission_mode.as_str(), tools_json(&chat.disabled_tools), chat.created_at, chat.updated_at
             ],
         )?;
         Ok(chat)
@@ -141,12 +152,12 @@ impl Db {
         if let Some(mode) = patch.permission_mode {
             chat.permission_mode = mode;
         }
-        if let Some(web) = patch.web_search {
-            chat.web_search = web;
+        if let Some(tools) = patch.disabled_tools {
+            chat.disabled_tools = tools;
         }
         self.conn().execute(
-            "UPDATE chats SET title = ?2, system_prompt = ?3, model = ?4, permission_mode = ?5, web_search = ?6 WHERE id = ?1",
-            params![id, chat.title, chat.system_prompt, chat.model, chat.permission_mode.as_str(), chat.web_search as i64],
+            "UPDATE chats SET title = ?2, system_prompt = ?3, model = ?4, permission_mode = ?5, disabled_tools = ?6 WHERE id = ?1",
+            params![id, chat.title, chat.system_prompt, chat.model, chat.permission_mode.as_str(), tools_json(&chat.disabled_tools)],
         )?;
         Ok(chat)
     }

@@ -17,6 +17,8 @@ pub enum AgentEvent {
     Delta { chat_id: String, message_id: String, content: String, thinking: String },
     /// The assistant message is complete and persisted.
     AssistantDone { chat_id: String, message: Message },
+    /// A steering message was injected into the running loop.
+    UserMessage { chat_id: String, message: Message },
     ToolStart { chat_id: String, tool_call_id: String },
     ToolResult { chat_id: String, message: Message },
     ApprovalRequest { chat_id: String, request_id: String, tool_call: ToolCall, review_reason: Option<String> },

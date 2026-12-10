@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS chats (
     system_prompt TEXT NOT NULL DEFAULT '',
     model TEXT NOT NULL DEFAULT '',
     permission_mode TEXT NOT NULL DEFAULT 'ask_for_write',
-    web_search INTEGER NOT NULL DEFAULT 0,
+    disabled_tools TEXT NOT NULL DEFAULT '[]',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -89,6 +89,13 @@ fn migrate(conn: &Connection) -> Result<()> {
     if !has_column(conn, "projects", "hidden")? {
         conn.execute_batch("ALTER TABLE projects ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;")?;
     }
+    // The old per-chat web toggle became a list of disabled tools.
+    if !has_column(conn, "chats", "disabled_tools")? {
+        conn.execute_batch(
+            r#"ALTER TABLE chats ADD COLUMN disabled_tools TEXT NOT NULL DEFAULT '[]';
+               UPDATE chats SET disabled_tools = '["web_search","web_fetch"]' WHERE web_search = 0;"#,
+        )?;
+    }
     Ok(())
 }
 
@@ -130,10 +137,11 @@ mod tests {
             .create_chat(NewChat { project_id: Some(project.id.clone()), model: "m".into(), ..Default::default() })
             .unwrap();
         let chat = db
-            .update_chat(&chat.id, ChatPatch { permission_mode: Some(PermissionMode::Auto), web_search: Some(true), ..Default::default() })
+            .update_chat(&chat.id, ChatPatch { permission_mode: Some(PermissionMode::Auto), disabled_tools: Some(vec!["bash".into()]), ..Default::default() })
             .unwrap();
         assert_eq!(chat.permission_mode, PermissionMode::Auto);
-        assert!(chat.web_search);
+        assert!(!chat.tool_enabled("bash") && chat.tool_enabled("read_file"));
+        assert_eq!(db.get_chat(&chat.id).unwrap().disabled_tools, vec!["bash".to_string()]);
 
         let ids: Vec<String> = (0..3)
             .map(|i| {

@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "hearth-ui", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 1420 }
+    { "name": "hearth-ui", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 1420 },
+    { "name": "hearth-ui-alt", "runtimeExecutable": "npx", "runtimeArgs": ["vite", "--port", "1431", "--strictPort"], "port": 1431 }
   ]
 }

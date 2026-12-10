@@ -25,7 +25,8 @@ export interface Chat {
   systemPrompt: string;
   model: string;
   permissionMode: PermissionMode;
-  webSearch: boolean;
+  /** Tools turned off for this chat; every other globally enabled tool is offered. */
+  disabledTools: string[];
   createdAt: number;
   updatedAt: number;
 }
@@ -46,7 +47,7 @@ export interface ChatPatch {
   systemPrompt?: string;
   model?: string;
   permissionMode?: PermissionMode;
-  webSearch?: boolean;
+  disabledTools?: string[];
 }
 
 export interface ToolCall {
@@ -87,6 +88,9 @@ export interface ModelInfo {
   capabilities: string[];
 }
 
+/** How a message sent while the agent works is delivered. */
+export type FollowUpMode = "steer" | "queue";
+
 export interface Settings {
   ollamaUrl: string;
   defaultModel: string;
@@ -104,6 +108,73 @@ export interface Settings {
   /** Image model id for the generate_image tool; empty disables image generation. */
   imageModel: string;
   imageServerUrl: string;
+  /** Shortcut bindings overridden by the user: action id → binding like "Mod+J". */
+  shortcuts: Record<string, string>;
+  /** What Enter does while the agent works; ⌘/Ctrl+Enter does the other. */
+  enterBehavior: FollowUpMode;
+  /** Lets the Hearth Browser Control Chrome extension connect. */
+  browserEnabled: boolean;
+  browserPort: number;
+  toolsVersion: number;
+}
+
+/** Connection to the Chrome extension (Settings → Browser, browser panel). */
+export interface BrowserInfo {
+  listening: boolean;
+  port: number;
+  connected: boolean;
+  version: string | null;
+  userAgent: string | null;
+  paused: boolean;
+  error: string | null;
+  outdated: boolean;
+  extensionDir: string;
+  bundledVersion: string;
+  extensionId: string;
+}
+
+export type BrowserStatus = Omit<BrowserInfo, "extensionDir" | "bundledVersion" | "extensionId">;
+
+/** A Chrome tab controlled by a chat. */
+export interface BrowserTab {
+  id: number;
+  title: string;
+  url: string;
+  favIconUrl: string;
+  active: boolean;
+  loading: boolean;
+  current: boolean;
+}
+
+export type BrowserEvent =
+  | { type: "status"; status: BrowserStatus }
+  | { type: "tabs"; chatId: string; tabs: BrowserTab[]; current: number | null }
+  | { type: "frame"; chatId: string; tabId: number; data: string }
+  | { type: "activity"; chatId: string; working: boolean; label: string }
+  | { type: "stopped"; chatId: string; reason: string };
+
+/** An Agent Skill (https://agentskills.io) found in .agents/skills. */
+export interface Skill {
+  name: string;
+  description: string;
+  /** Absolute path of its SKILL.md. */
+  location: string;
+  scope: "project" | "user";
+  /** Listed in the system prompt; otherwise only used when mentioned as $name. */
+  discoverable: boolean;
+  license: string | null;
+  compatibility: string | null;
+  warnings: string[];
+}
+
+export interface PromptPreview {
+  /** Built by Hearth: environment, tools, permissions, AGENTS.md, skills. */
+  app: string;
+  /** Written by the user: global, project and chat prompts. */
+  user: string;
+  tools: string[];
+  modelSupportsTools: boolean;
+  skills: Skill[];
 }
 
 export interface PendingApproval {
@@ -125,6 +196,7 @@ export type AgentEvent =
   | { type: "assistant_start"; chatId: string; messageId: string }
   | { type: "delta"; chatId: string; messageId: string; content: string; thinking: string }
   | { type: "assistant_done"; chatId: string; message: Message }
+  | { type: "user_message"; chatId: string; message: Message }
   | { type: "tool_start"; chatId: string; toolCallId: string }
   | { type: "tool_result"; chatId: string; message: Message }
   | { type: "approval_request"; chatId: string; requestId: string; toolCall: ToolCall; reviewReason: string | null }

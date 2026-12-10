@@ -7,9 +7,28 @@ Built with Rust + Tauri 2, React 19, TypeScript and Tailwind 4.
 ## Features
 
 - **Projects & chats** — a project links chats to a root folder. Chats without a project run in a private scratch folder.
-- **System prompts** — global (Settings), per project (project instructions + an `AGENTS.md` / `CLAUDE.md` in the root folder), and per chat (“System prompt” button).
+- **System prompts** — two layers, both visible from the gear in the chat header:
+  - *App system prompt* (read-only): built by Hearth from the environment, the tools and permission mode, the `AGENTS.md` files and the skills catalog.
+  - *User system prompt*: global (Settings), per project (project instructions) and per chat.
+- **AGENTS.md** — follows the [agents.md](https://agents.md) convention as Codex implements it:
+  - global `~/.agents/AGENTS.md` (or `~/.agents/AGENTS.override.md`, which replaces it) for every chat;
+  - in a project, one file per folder from the repository root (the folder with `.git`) down to the project root: `AGENTS.override.md`, else `AGENTS.md`, else `CLAUDE.md`. Empty files are skipped;
+  - concatenated from the most general to the most specific (later wins), capped at 32 KiB;
+  - `AGENTS.md` files in subfolders are listed in the prompt so the agent reads the closest one before working there.
+- **Agent skills** — folders with a `SKILL.md` ([agentskills.io](https://agentskills.io/specification)) in `<project>/.agents/skills/` or `~/.agents/skills/`. Discoverable skills are listed in the system prompt and loaded with the `activate_skill` tool; set `metadata.discoverable: false` to keep a skill out of the prompt. Type `$` in the composer to pick a skill and invoke it directly.
+- **File mentions** — type `@` in the composer for a fuzzy file picker over the project (respects `.gitignore`).
+- **Chat history** — one tool switch that lets the agent explore your past conversations: `list_projects`, `list_chats` and `search_chats` (across all projects, or one with the `project` filter) and `read_chat`.
+- **Integrated terminal** — ⌘J opens a side terminal in the project root (one shell per project).
+- **Shortcuts** — ⌘N new chat, ⌘K search, ⌘J terminal, ⌘L dark mode, ⌘, settings; rebind them in Settings → Shortcuts.
 - **Thinking models** — reasoning streams live in a collapsible “Thinking” block with its duration.
 - **Tool calls** — every call is shown as a card: Bash output with pass/fail, file reads grouped, edits as diffs, web results as links, subagent answers with a link to their thread.
+- **Browser control** — the agent can use *your* Chrome (your tabs, your sign-ins) through the bundled **Hearth Browser Control** extension:
+  - one-time setup: Settings → Browser shows the folder to load with *Load unpacked* in `chrome://extensions`; it then connects by itself whenever Hearth runs;
+  - the agent works in background tabs grouped in an orange **“Hearth · <chat>”** tab group (a `●` marks the group while it acts), so you keep using your browser;
+  - on the page: an animated amber cursor glides to each target, clicks ripple, a glowing frame and a status pill (“Hearth · Clicking “Sign in””) show what happens — **Stop** in the pill (or closing Chrome's debugging bar) stops the run and hands the tab back;
+  - in Hearth: the **globe** button (⌘⇧B) opens a live preview of the chat's tab with the current action and a **Take over** button; it opens by itself the first time a chat uses the browser;
+  - tools: `browser_navigate`, `browser_snapshot` (an accessibility-style outline with stable `[ref=eN]` element refs), `browser_find`, `browser_click`, `browser_type`, `browser_press_key`, `browser_select`, `browser_scroll`, `browser_hover`, `browser_read`, `browser_screenshot` (vision models only; the latest two stay in context), `browser_tabs`, `browser_wait`, `browser_evaluate`. They are offered only while Chrome is connected. Reading is a read action; clicking, typing and scripts follow the permission mode;
+  - how it works: [`browser-extension/PROTOCOL.md`](browser-extension/PROTOCOL.md) — a loopback WebSocket that only the extension's origin may open, and the Chrome DevTools Protocol (`chrome.debugger`) for trusted input, screenshots and the screencast.
 - **Tools** — `read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`, `bash`, `web_search`, `web_fetch`, `spawn_subagent`. Each can be disabled in Settings.
 - **Subagents** — `spawn_subagent` runs a task in its own chat thread (shown nested in the sidebar), either waiting for the answer or in the background.
 - **Permissions** (per chat, default in Settings):
@@ -52,6 +71,8 @@ cd src-tauri && cargo test                 # backend unit tests
 cd src-tauri && cargo test -- --ignored --test-threads=1   # live end-to-end tests (need Ollama + qwen3.5:4b + internet; the image test needs the image server)
 ```
 
+The browser live tests (`browser::tests::live_extension_end_to_end`, `agent::live_tests::live_browser_task`) run headless Chrome for Testing with the extension loaded (`npx @puppeteer/browsers install chrome@stable`, or set `HEARTH_TEST_CHROME` to its binary) and need port 47823 free (quit Hearth first).
+
 The live tests drive the real agent loop: file writes in full access, the approval round-trip, read-only enforcement, auto-review, subagents, web search + auto-titles and stopping a run.
 
 ### Build
@@ -66,9 +87,11 @@ npm run tauri build
 src-tauri/src
   db/          SQLite (projects, chats, messages, settings as one JSON document)
   ollama.rs    Ollama client: model list/capabilities, streaming chat with tools
-  tools/       Built-in tools (fs, search, bash, web, image) + JSON schemas
+  tools/       Built-in tools (fs, search, bash, web, image, browser) + JSON schemas
+  browser/     WebSocket bridge to the Chrome extension, extension files installer
   agent/       Runtime: agent loop, permissions & auto-review, subagents, titles, export
   commands.rs  Tauri commands
+browser-extension/   Chrome extension (MV3): bridge, CDP driver, page outline, overlay, popup
 src
   store/       Zustand stores (app state, live chat state fed by agent events)
   components/  Sidebar, chat (messages, tool cards, composer), settings, modals

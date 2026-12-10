@@ -45,7 +45,7 @@ const GENERAL_SUGGESTIONS: Suggestion[] = [
   {
     icon: Globe,
     title: "Research a topic",
-    text: "Turn on Web to search and read pages, then get a summary.",
+    text: "Search and read pages on the web, then get a summary.",
     prompt: "Research and summarize the latest on ",
   },
 ];
@@ -59,7 +59,7 @@ export function EmptyChat({ hasProject, onPick }: { hasProject: boolean; onPick:
       <p className="mt-2 text-[15px] text-muted">
         {hasProject
           ? "Your local agent is ready to explore, write, and run code in this project."
-          : "Your local assistant runs entirely on your machine. Nothing leaves it unless you turn on Web."}
+          : "Your local assistant runs entirely on your machine. Nothing leaves it unless it uses a web tool."}
       </p>
       <div className="mt-10 grid w-full max-w-[840px] grid-cols-3 gap-4">
         {suggestions.map(({ icon: Icon, title, text, prompt }) => (

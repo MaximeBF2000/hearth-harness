@@ -138,10 +138,9 @@ async fn live_subagent_runs_in_child_thread() {
 
 #[tokio::test]
 #[ignore]
-async fn live_web_search_when_enabled_and_auto_title() {
+async fn live_web_search_and_auto_title() {
     let h = harness(Settings::default(), Listener::default());
     let chat = new_chat(&h, PermissionMode::AskForWrite, "Use web_search to find the official website of the Tauri framework and give me its URL.");
-    h.rt.db.update_chat(&chat, crate::db::chats::ChatPatch { web_search: Some(true), ..Default::default() }).unwrap();
     let messages = run(&h, &chat).await;
     assert_eq!(tool_statuses(&messages, "web_search").first().map(String::as_str), Some("ok"));
     assert!(messages.last().unwrap().content.to_lowercase().contains("tauri.app"));
@@ -184,4 +183,36 @@ fn start_run_works_outside_a_tokio_runtime() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(!h.rt.is_running(&chat));
+}
+
+/// A local model completes a task in real (headless) Chrome through the browser tools.
+/// Needs Ollama + qwen3.5:4b and Chrome for Testing (see browser::tests::TestChrome).
+#[tokio::test]
+#[ignore]
+async fn live_browser_task() {
+    use crate::browser::tests::{TestChrome, serve_site};
+    let site = serve_site(&[(
+        "index.html",
+        r#"<!doctype html><title>Signup</title><h1>Newsletter</h1>
+        <form onsubmit="event.preventDefault();document.getElementById('out').textContent='Welcome aboard, '+this.name.value+'! Your code is HX-'+this.name.value.length*7">
+        <label>Your name <input name="name"></label><button>Join</button></form><p id="out"></p>"#,
+    )]);
+    let h = harness(Settings::default(), Arc::new(Mutex::new(None)));
+    h.rt.browser.configure(true, crate::browser::DEFAULT_PORT).await;
+    let chrome = TestChrome::launch();
+    chrome.wait_connected(&h.rt.browser).await;
+
+    let chat = new_chat(
+        &h,
+        PermissionMode::FullAccess,
+        &format!("In the browser, open http://127.0.0.1:{site}/ , join the newsletter with the name Ada, then tell me the code the page gives."),
+    );
+    let messages = run(&h, &chat).await;
+    let used: Vec<&str> = messages.iter().flat_map(|m| m.tool_calls.iter().map(|c| c.name.as_str())).collect();
+    println!("tools used: {used:?}");
+    assert!(used.contains(&"browser_navigate") && (used.contains(&"browser_type") || used.contains(&"browser_click")));
+    let answer = &messages.iter().rev().find(|m| m.role == "assistant" && !m.content.is_empty()).unwrap().content;
+    assert!(answer.contains("HX-21"), "the answer reports the page's code: {answer}");
+    drop(chrome);
+    h.rt.browser.configure(false, crate::browser::DEFAULT_PORT).await;
 }

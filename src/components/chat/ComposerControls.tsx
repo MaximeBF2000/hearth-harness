@@ -1,10 +1,11 @@
 import { cn } from "../../lib/cn";
-import { Brain, Check, ChevronDown, Eye, Globe, RefreshCw, Shield, ShieldAlert, ShieldCheck, Sparkles, Wrench } from "lucide-react";
+import { Brain, Check, ChevronDown, Eye, RefreshCw, Shield, ShieldAlert, ShieldCheck, Sparkles, Wrench } from "lucide-react";
 import { useState } from "react";
 import { formatBytes } from "../../lib/format";
 import type { PermissionMode } from "../../lib/types";
 import { useApp } from "../../store/app";
 import { MenuItem, MenuLabel, Popover } from "../ui/Popover";
+import { globallyEnabledTools, toolInfoByName } from "./toolInfo";
 
 const PILL =
   "flex h-8 items-center gap-2 rounded-lg border border-border bg-surface px-2.5 text-[13px] text-fg transition-colors hover:border-border-strong hover:bg-surface-2";
@@ -147,20 +148,84 @@ export function PermissionPicker({ value, onChange }: { value: PermissionMode; o
   );
 }
 
-export function WebSearchToggle({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) {
+/** Per-chat tool switches; only tools enabled in Settings are listed. */
+export function ToolsPicker({ disabled, onChange }: { disabled: string[]; onChange: (disabled: string[]) => void }) {
+  const settings = useApp((s) => s.settings);
+  const [query, setQuery] = useState("");
+  const tools = settings ? globallyEnabledTools(settings) : [];
+  const needle = query.trim().toLowerCase();
+  const shown = tools.filter((name) => {
+    const { label, description } = toolInfoByName(name);
+    return [name, label, description].some((text) => text.toLowerCase().includes(needle));
+  });
+  const enabledCount = tools.filter((name) => !disabled.includes(name)).length;
+  const toggle = (name: string) =>
+    onChange(disabled.includes(name) ? disabled.filter((t) => t !== name) : [...disabled, name]);
+
   return (
-    <button
-      type="button"
-      onClick={() => onChange(!value)}
-      aria-pressed={value}
-      title={value ? "Web search enabled for this chat" : "Web search disabled for this chat"}
-      className={cn(
-        PILL,
-        value && "border-accent/60 bg-accent-soft text-accent-text hover:border-accent hover:bg-accent-soft",
+    <Popover
+      placement="top"
+      className="w-72"
+      trigger={({ toggle: open }) => (
+        <button
+          type="button"
+          onClick={() => {
+            setQuery("");
+            open();
+          }}
+          className={PILL}
+          title="Tools for this chat"
+        >
+          <Wrench size={15} />
+          Tools
+          <span className="text-faint">{enabledCount}/{tools.length}</span>
+          <ChevronDown size={14} className="text-faint" />
+        </button>
       )}
     >
-      <Globe size={15} />
-      Web
-    </button>
+      {() => (
+        <>
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search tools…"
+            className="mb-1 h-8 w-full rounded-lg border border-border bg-bg px-2.5 text-[13px] outline-none focus:border-accent/60"
+          />
+          <MenuLabel>Tools for this chat</MenuLabel>
+          {shown.length === 0 && (
+            <p className="px-2.5 py-3 text-[12.5px] text-faint">
+              {tools.length === 0 ? "No tools are enabled in Settings." : "No matching tools."}
+            </p>
+          )}
+          <div className="max-h-96 overflow-y-auto">
+            {shown.map((name) => {
+              const { label, description, icon: Icon } = toolInfoByName(name);
+              const on = !disabled.includes(name);
+              return (
+                <MenuItem
+                  key={name}
+                  icon={<Icon size={15} />}
+                  description={description}
+                  trailing={
+                    <span
+                      className={cn(
+                        "flex h-4 w-4 items-center justify-center rounded border",
+                        on ? "border-accent bg-accent text-accent-fg" : "border-border-strong",
+                      )}
+                    >
+                      {on && <Check size={11} strokeWidth={3} />}
+                    </span>
+                  }
+                  onSelect={() => toggle(name)}
+                >
+                  {label}
+                </MenuItem>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </Popover>
   );
 }

@@ -1,4 +1,5 @@
 use super::{Db, new_id, now_ms};
+use crate::tools::GENERATE_IMAGE;
 use anyhow::Result;
 use rusqlite::{Row, params};
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,26 @@ impl Message {
     }
 }
 
+/// A message that owns image files on disk: a generated image and/or copies of
+/// the images attached to it.
+#[derive(Debug)]
+pub struct ImageRef {
+    pub message_id: String,
+    pub generated_path: Option<String>,
+}
+
+/// Chats matching `roots` plus all their subagent chats, which are deleted with them.
+fn chat_tree_sql(roots: &str) -> String {
+    format!(
+        "WITH RECURSIVE tree(id) AS (
+            SELECT id FROM chats WHERE {roots}
+            UNION SELECT c.id FROM chats c JOIN tree t ON c.parent_chat_id = t.id
+        )
+        SELECT m.id, json_extract(m.tool_meta, '$.path') FROM messages m
+        WHERE m.chat_id IN tree AND (m.tool_name = ?2 OR m.images IS NOT NULL)"
+    )
+}
+
 fn parse_json_vec<T: serde::de::DeserializeOwned>(raw: Option<String>) -> Vec<T> {
     raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
@@ -96,6 +117,33 @@ impl Db {
         )?;
         self.touch_chat(&msg.chat_id)?;
         Ok(())
+    }
+
+    /// Image files owned by a chat and its subagent chats.
+    pub fn chat_image_refs(&self, chat_id: &str) -> Result<Vec<ImageRef>> {
+        self.image_refs(&chat_tree_sql("id = ?1"), chat_id)
+    }
+
+    /// Image files owned by every chat of a project.
+    pub fn project_image_refs(&self, project_id: &str) -> Result<Vec<ImageRef>> {
+        self.image_refs(&chat_tree_sql("project_id = ?1"), project_id)
+    }
+
+    fn image_refs(&self, sql: &str, root_id: &str) -> Result<Vec<ImageRef>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map(params![root_id, GENERATE_IMAGE], |row| {
+            Ok(ImageRef { message_id: row.get(0)?, generated_path: row.get(1)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Number of messages per chat.
+    pub fn message_counts(&self) -> Result<std::collections::HashMap<String, usize>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT chat_id, COUNT(*) FROM messages GROUP BY chat_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Deletes a message and everything after it (used for "edit & resend" / "regenerate").

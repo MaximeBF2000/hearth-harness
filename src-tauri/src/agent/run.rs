@@ -1,16 +1,17 @@
 //! The agent loop: stream a reply, run the requested tools, repeat until the model is done.
 
-use super::context::{available_tools, system_prompt, to_ollama_messages};
+use super::context::{PromptInput, ToolEnv, available_tools, mentionable_skills, prompt_layers, to_ollama_messages, tool_names};
 use super::events::AgentEvent;
 use super::permissions::{self, CheckRequest, Verdict};
-use super::{Runtime, subagent};
+use super::{Runtime, history, subagent};
 use crate::db::chats::Chat;
 use crate::db::messages::{Message, ToolCall};
 use crate::db::new_id;
 use crate::db::settings::Settings;
 use crate::ollama::{ChatRequest, Ollama};
 use crate::tools::image::ImageRequest;
-use crate::tools::{self, GENERATE_IMAGE, SPAWN_SUBAGENT, ToolContext, ToolOutput};
+use crate::skills::{self, Skill};
+use crate::tools::{self, ACTIVATE_SKILL, CHAT_HISTORY_TOOLS, GENERATE_IMAGE, SPAWN_SUBAGENT, ToolContext, ToolOutput, arg_str};
 use anyhow::{Result, bail};
 use serde_json::json;
 use std::path::Path;
@@ -25,6 +26,7 @@ pub async fn run_loop(rt: &Runtime, chat_id: &str, cancel: &CancellationToken) -
     let ollama = Ollama::new(&settings.ollama_url);
 
     for _ in 0..settings.max_tool_rounds {
+        let stream_cancel = inject_steering(rt, chat_id)?;
         // Reloaded every round: the user may change the permission mode mid-run.
         let chat = rt.db.get_chat(chat_id)?;
         if chat.model.is_empty() {
@@ -35,22 +37,46 @@ pub async fn run_loop(rt: &Runtime, chat_id: &str, cancel: &CancellationToken) -
         let capabilities = rt.capabilities(&chat.model).await;
         let has = |cap: &str| capabilities.iter().any(|c| c == cap);
 
-        let tools = if has("tools") { available_tools(&chat, &settings) } else { vec![] };
-        let system = system_prompt(&chat, project.as_ref(), &settings, &root, !tools.is_empty());
+        // Rescanned every round so skills added mid-chat are picked up.
+        let skills = mentionable_skills(&chat, &settings, skills::discover(project.as_ref().map(|_| root.as_path())));
+        let env = ToolEnv { browser: settings.browser_enabled && rt.browser.is_connected(), vision: has("vision") };
+        let tools = if has("tools") { available_tools(&chat, &settings, &skills, env) } else { vec![] };
+        let names = tool_names(&tools);
+        let system = prompt_layers(PromptInput {
+            chat: &chat,
+            project: project.as_ref(),
+            settings: &settings,
+            root: &root,
+            tools: &names,
+            skills: &skills,
+        })
+        .join();
         let history = rt.db.list_messages(chat_id)?;
         let last_user_request = history.iter().rev().find(|m| m.role == "user").map(|m| m.content.clone()).unwrap_or_default();
 
         let request = ChatRequest {
             model: chat.model.clone(),
-            messages: to_ollama_messages(system, &history, settings.tool_enabled(GENERATE_IMAGE).then_some(rt.images_dir.as_path())),
+            messages: to_ollama_messages(
+                system,
+                &history,
+                settings.tool_enabled(GENERATE_IMAGE).then_some(rt.images_dir.as_path()),
+                &skills,
+            ),
             tools,
             think: has("thinking").then_some(true),
             format: None,
             options: json!({ "num_ctx": settings.context_length }),
             stream: true,
         };
-        let assistant = stream_assistant(rt, chat_id, &ollama, &request, cancel).await?;
-        if cancel.is_cancelled() || assistant.tool_calls.is_empty() {
+        let assistant = stream_assistant(rt, chat_id, &ollama, &request, &stream_cancel).await?;
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
+        if assistant.tool_calls.is_empty() {
+            // Done, unless the user steered: then answer the new message.
+            if rt.has_steering(chat_id) {
+                continue;
+            }
             return Ok(());
         }
 
@@ -58,17 +84,37 @@ pub async fn run_loop(rt: &Runtime, chat_id: &str, cancel: &CancellationToken) -
             if cancel.is_cancelled() {
                 return Ok(());
             }
-            let output = run_tool(rt, &chat, &settings, &root, call, &last_user_request, cancel).await;
+            // A steering message skips the rest of this round; every call still gets a result.
+            let output = if rt.has_steering(chat_id) {
+                AgentEvent::ToolStart { chat_id: chat_id.to_string(), tool_call_id: call.id.clone() }.send(rt);
+                ToolOutput::error("Skipped: the user sent a new message before this ran. Read it and adjust.".to_string())
+            } else {
+                run_tool(rt, &chat, &settings, &root, &skills, call, &last_user_request, cancel).await
+            };
             let mut msg = Message::new(chat_id, "tool");
             msg.content = output.content;
             msg.tool_call_id = Some(call.id.clone());
             msg.tool_name = Some(call.name.clone());
             msg.tool_meta = Some(output.meta);
+            msg.images = output.images;
             rt.db.insert_message(&msg)?;
             AgentEvent::ToolResult { chat_id: chat_id.to_string(), message: msg }.send(rt);
         }
     }
     bail!("Stopped after {} tool rounds. Send a message to continue.", settings.max_tool_rounds)
+}
+
+/// Persists the steering messages sent since the last model call, in order, and
+/// returns the token that interrupts the next streamed reply.
+fn inject_steering(rt: &Runtime, chat_id: &str) -> Result<CancellationToken> {
+    let (messages, stream_cancel) = rt.take_steering(chat_id);
+    for mut msg in messages {
+        // Dated now, so it sorts after the tool results it follows.
+        msg.created_at = crate::db::now_ms();
+        rt.db.insert_message(&msg)?;
+        AgentEvent::UserMessage { chat_id: chat_id.to_string(), message: msg }.send(rt);
+    }
+    Ok(stream_cancel)
 }
 
 /// Streams one assistant reply, emitting deltas, then persists it.
@@ -143,6 +189,7 @@ async fn run_tool(
     chat: &Chat,
     settings: &Settings,
     root: &Path,
+    skills: &[Skill],
     call: &ToolCall,
     last_user_request: &str,
     cancel: &CancellationToken,
@@ -152,7 +199,7 @@ async fn run_tool(
     let Some(spec) = tools::spec(&call.name) else {
         return ToolOutput::error(format!("Unknown tool `{}`", call.name));
     };
-    if !settings.tool_enabled(spec.name) {
+    if !settings.tool_enabled(spec.toggle) || !chat.tool_enabled(spec.toggle) {
         return ToolOutput::error(format!("The tool `{}` is disabled", call.name));
     }
 
@@ -172,8 +219,14 @@ async fn run_tool(
     let (mut output, review) = match verdict {
         Verdict::Refuse { reason, review } => (ToolOutput::denied(&reason), review),
         Verdict::Run { review } => {
-            let output = if call.name == SPAWN_SUBAGENT {
+            let output = if call.name == ACTIVATE_SKILL {
+                activate_skill(skills, &call.arguments)
+            } else if CHAT_HISTORY_TOOLS.contains(&call.name.as_str()) {
+                history::execute(&rt.db, chat, &call.name, &call.arguments)
+            } else if call.name == SPAWN_SUBAGENT {
                 subagent::spawn(rt, chat, &call.arguments, cancel).await
+            } else if tools::browser::is_browser_tool(&call.name) {
+                tools::browser::execute(&rt.browser, &chat.id, &chat.title, &call.name, &call.arguments).await
             } else if call.name == GENERATE_IMAGE {
                 let request = ImageRequest {
                     model: &settings.image_model,
@@ -200,4 +253,19 @@ async fn run_tool(
         output.meta["review"] = review;
     }
     output
+}
+
+fn activate_skill(skills: &[Skill], args: &serde_json::Value) -> ToolOutput {
+    let name = match arg_str(args, "name") {
+        Ok(n) => n.trim().trim_start_matches('$'),
+        Err(e) => return e,
+    };
+    let Some(skill) = skills.iter().find(|s| s.name == name) else {
+        let known: Vec<&str> = skills.iter().filter(|s| s.discoverable).map(|s| s.name.as_str()).collect();
+        return ToolOutput::error(format!("No skill named `{name}`. Available: {}", known.join(", ")));
+    };
+    match skills::content(skill) {
+        Ok(text) => ToolOutput::ok(text, json!({ "name": skill.name, "location": skill.location, "scope": skill.scope })),
+        Err(e) => ToolOutput::error(format!("Could not read {}: {e}", skill.location)),
+    }
 }
